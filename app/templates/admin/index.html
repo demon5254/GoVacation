@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>系统管理后台 - GoVacation</title>
+  <link rel="stylesheet" href="/static/css/app.css?v=2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner" style="max-width: 720px;">
+      <div class="topbar-left">
+        <span class="tag">Admin</span>
+        <h1 class="topbar-title">GoVacation 后台管理</h1>
+      </div>
+      <form method="post" action="/logout" style="margin: 0;">
+        <button type="submit" class="btn btn-sm">退出登录</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="page-shell-wide">
+    <div class="stack">
+      {% if msg %}
+      <div class="banner banner-ok">{{ msg }}</div>
+      {% endif %}
+      {% if err %}
+      <div class="banner banner-danger">{{ err }}</div>
+      {% endif %}
+
+      <!-- 服务器运行状态 -->
+      <section class="card">
+        <div class="row-between" style="margin-bottom: 12px;">
+          <div>
+            <div style="font-size: 15px; font-weight: 600;">服务器基本运行情况</div>
+            <div id="m-time" style="font-size: 12px; color: var(--ink-muted);" class="tnum">更新时间：{{ metrics.server_time }}（每 8 秒自动刷新）</div>
+          </div>
+          <button id="btn-refresh-metrics" type="button" class="btn btn-sm">刷新数据</button>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-box">
+            <div class="metric-label">CPU 占用</div>
+            <div id="m-cpu" class="metric-value tnum">{{ metrics.cpu_percent }}%</div>
+            <div class="metric-sub tnum">{{ metrics.cpu_count }} 核心</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">内存占用</div>
+            <div id="m-mem" class="metric-value tnum">{{ metrics.mem_percent }}%</div>
+            <div id="m-mem-sub" class="metric-sub tnum">{{ metrics.mem_used_text }} / {{ metrics.mem_total_text }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">磁盘使用</div>
+            <div id="m-disk" class="metric-value tnum">{{ metrics.disk_percent }}%</div>
+            <div id="m-disk-sub" class="metric-sub tnum">{{ metrics.disk_used_text }} / {{ metrics.disk_total_text }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">数据库体积</div>
+            <div id="m-db" class="metric-value tnum">{{ metrics.db_size_text }}</div>
+            <div id="m-proc" class="metric-sub tnum">进程内存 {{ metrics.proc_mem_text }}</div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; font-size: 12px; color: var(--ink-secondary);">
+          <div>应用运行时间：<strong id="m-app-up" class="tnum">{{ metrics.app_uptime }}</strong></div>
+          <div>系统运行时长：<strong id="m-boot-up" class="tnum">{{ metrics.boot_uptime }}</strong></div>
+          <div>平均负载：<strong id="m-load" class="tnum">{{ metrics.load_avg }}</strong></div>
+          <div>独立用户 / 活跃会话：<strong id="m-counts" class="tnum">{{ metrics.user_count }} / {{ metrics.session_count }}</strong></div>
+          <div>运行环境：<strong>{{ metrics.os_info }}</strong></div>
+          <div>Python / 版本：<strong class="tnum">{{ metrics.python_version }} / v{{ metrics.app_version }}</strong></div>
+        </div>
+      </section>
+
+      <!-- 手动注册新用户 -->
+      <section class="card">
+        <div style="font-size: 15px; font-weight: 600; margin-bottom: 4px;">创建独立用户账号</div>
+        <p style="margin: 0 0 12px; font-size: 12px; color: var(--ink-muted);">
+          新账号默认初始密码为 <strong class="tnum" style="color: var(--ink);">{{ default_initial_password }}</strong>，用户首次登录时将提示修改密码；数据与其他用户完全隔离。
+        </p>
+        <form method="post" action="/admin/users" class="stack">
+          <div class="form-grid">
+            <div class="field">
+              <label for="new-username">登录用户名</label>
+              <input id="new-username" name="username" type="text" placeholder="2-32位字母或数字" required>
+            </div>
+            <div class="field">
+              <label for="new-display">显示名称（选填）</label>
+              <input id="new-display" name="display_name" type="text" placeholder="如：张三">
+            </div>
+          </div>
+          <div class="row-between">
+            <span style="font-size: 12px; color: var(--ink-secondary);">
+              初始密码：<strong class="tnum">{{ default_initial_password }}</strong>（无需手动填写）
+            </span>
+            <button type="submit" class="btn btn-primary">注册账号</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 用户账号列表 -->
+      <section class="card">
+        <div class="row-between" style="margin-bottom: 12px;">
+          <div style="font-size: 15px; font-weight: 600;" class="tnum">已注册用户（{{ total_users }}）</div>
+          <a href="/admin?page={{ page }}&page_size={{ page_size }}" class="btn btn-sm">刷新数据</a>
+        </div>
+        {% if users %}
+        <div class="stack">
+          {% for u in users %}
+          <div class="card card-tight" style="background: #fafafa;">
+            <div class="row-between" style="align-items: flex-start; flex-wrap: wrap; gap: 8px;">
+              <div>
+                <div class="row-wrap" style="gap: 6px;">
+                  <span style="font-weight: 600;">{{ u.username }}</span>
+                  {% if u.display_name and u.display_name != u.username %}
+                  <span style="font-size: 12px; color: var(--ink-secondary);">{{ u.display_name }}</span>
+                  {% endif %}
+                  {% if u.is_active == 1 %}
+                  <span class="tag tag-ok">正常</span>
+                  {% else %}
+                  <span class="tag tag-danger">已停用</span>
+                  {% endif %}
+                  {% if u.must_change_password == 1 %}
+                  <span class="tag tag-warn">待改初始密码</span>
+                  {% endif %}
+                </div>
+                <div style="margin-top: 5px; font-size: 12px; color: var(--ink-muted);" class="tnum">
+                  创建时间：{{ u.created_at }}
+                </div>
+              </div>
+
+              <div class="row-wrap" style="gap: 6px;">
+                <form method="post" action="/admin/users/{{ u.id }}/toggle" style="margin: 0;">
+                  <input type="hidden" name="page" value="{{ page }}">
+                  <button type="submit" class="btn btn-xs">{{ "停用" if u.is_active == 1 else "启用" }}</button>
+                </form>
+                <form method="post" action="/admin/users/{{ u.id }}/reset-password" style="margin: 0;"
+                      onsubmit="return confirm('确认将账号「{{ u.username }}」的密码重置为初始密码 {{ default_initial_password }}？该用户需要重新登录并修改密码。');">
+                  <input type="hidden" name="page" value="{{ page }}">
+                  <button type="submit" class="btn btn-xs">重置密码</button>
+                </form>
+                <form method="post" action="/admin/users/{{ u.id }}/delete" style="margin: 0;"
+                      onsubmit="return confirm('确认永久删除账号「{{ u.username }}」及其全部假期数据？此操作不可恢复！');">
+                  <input type="hidden" name="page" value="{{ page }}">
+                  <button type="submit" class="btn btn-xs btn-danger">删除用户</button>
+                </form>
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+
+        <!-- 分页组件 -->
+        <div class="pagination-bar">
+          <div class="pagination-info tnum">
+            共 {{ total_users }} 人 · 第 {{ page }} / {{ total_pages }} 页
+          </div>
+          <div class="pagination-actions">
+            {% if page > 1 %}
+            <a href="/admin?page={{ page - 1 }}&page_size={{ page_size }}" class="btn btn-xs">上一页</a>
+            {% else %}
+            <span class="btn btn-xs btn-disabled">上一页</span>
+            {% endif %}
+
+            {% for pn in page_numbers %}
+              {% if pn is none %}
+              <span class="pagination-ellipsis">…</span>
+              {% elif pn == page %}
+              <span class="btn btn-xs btn-primary tnum">{{ pn }}</span>
+              {% else %}
+              <a href="/admin?page={{ pn }}&page_size={{ page_size }}" class="btn btn-xs tnum">{{ pn }}</a>
+              {% endif %}
+            {% endfor %}
+
+            {% if page < total_pages %}
+            <a href="/admin?page={{ page + 1 }}&page_size={{ page_size }}" class="btn btn-xs">下一页</a>
+            {% else %}
+            <span class="btn btn-xs btn-disabled">下一页</span>
+            {% endif %}
+          </div>
+        </div>
+        {% else %}
+        <div class="empty-state">尚未创建普通用户，请在上方表单注册第一个账号。</div>
+        {% endif %}
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const btn = document.getElementById("btn-refresh-metrics");
+      async function refreshMetrics() {
+        try {
+          const res = await fetch("/admin/api/metrics");
+          if (!res.ok) return;
+          const m = await res.json();
+          document.getElementById("m-cpu").textContent = m.cpu_percent + "%";
+          document.getElementById("m-mem").textContent = m.mem_percent + "%";
+          document.getElementById("m-mem-sub").textContent = m.mem_used_text + " / " + m.mem_total_text;
+          document.getElementById("m-disk").textContent = m.disk_percent + "%";
+          document.getElementById("m-disk-sub").textContent = m.disk_used_text + " / " + m.disk_total_text;
+          document.getElementById("m-db").textContent = m.db_size_text;
+          document.getElementById("m-proc").textContent = "进程内存 " + m.proc_mem_text;
+          document.getElementById("m-app-up").textContent = m.app_uptime;
+          document.getElementById("m-boot-up").textContent = m.boot_uptime;
+          document.getElementById("m-load").textContent = m.load_avg;
+          document.getElementById("m-counts").textContent = m.user_count + " / " + m.session_count;
+          document.getElementById("m-time").textContent = "更新时间：" + m.server_time + "（每 8 秒自动刷新）";
+        } catch (e) {}
+      }
+      if (btn) btn.addEventListener("click", refreshMetrics);
+      setInterval(refreshMetrics, 8000);
+    })();
+  </script>
+</body>
+</html>

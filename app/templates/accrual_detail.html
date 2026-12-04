@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack">
+  <div class="card" {% if stats.over_cap %}style="border-color: var(--danger-border);"{% endif %}>
+    <div class="row-between">
+      <div class="row-wrap" style="gap: 7px;">
+        <span class="color-dot" style="background: {{ leave_type.color }};"></span>
+        <span style="font-size: 16px; font-weight: 600;">{{ leave_type.name }}</span>
+        {% if stats.over_cap %}
+        <span class="tag tag-danger">超上限 {{ stats.over_cap_excess|fmt_days }} 天</span>
+        {% endif %}
+      </div>
+      <a href="/records/new?type_id={{ leave_type.id }}" class="btn btn-primary btn-xs">使用补休记假</a>
+    </div>
+
+    <div class="quota-metric-row">
+      <div>
+        <span style="font-size: 12px; color: var(--ink-muted);">当前可用</span>
+        <span class="quota-big tnum">{{ stats.available_days|fmt_days }}</span>
+        <span class="quota-unit">天</span>
+      </div>
+      <div class="quota-sub tnum">
+        {% if stats.max_balance_warning is not none %}
+        累计上限 {{ stats.max_balance_warning|fmt_days }} 天
+        {% elif leave_type.default_valid_months %}
+        按批 {{ leave_type.default_valid_months }} 个月有效
+        {% else %}
+        长期有效
+        {% endif %}
+      </div>
+    </div>
+
+    {% if stats.over_cap %}
+    <div class="banner banner-danger" style="margin-top: 6px;">
+      当前累计 {{ stats.available_days|fmt_days }} 天，已超过上限 {{ stats.max_balance_warning|fmt_days }} 天，请尽快安排休假。
+    </div>
+    {% endif %}
+
+    <div class="quota-foot tnum">
+      <span>已休 {{ stats.taken_days|fmt_days }} 天</span>
+      {% if stats.planned_days > 0 %}<span>计划 {{ stats.planned_days|fmt_days }} 天</span>{% endif %}
+      {% if stats.expired_forfeited_total > 0 %}<span>历史已过期清除 {{ stats.expired_forfeited_total|fmt_days }} 天</span>{% endif %}
+    </div>
+  </div>
+
+  <!-- + 加补休 表单（明确使用“获得日”） -->
+  <section class="card">
+    <div style="font-size: 14px; font-weight: 600; margin-bottom: 10px;">+ 加补休</div>
+    <form method="post" action="/accrual/{{ leave_type.id }}/add" class="stack">
+      <input type="hidden" name="next_url" value="/accrual/{{ leave_type.id }}">
+      <div class="form-grid">
+        <div class="field">
+          <label>获得天数</label>
+          <input name="total_days" type="number" step="{{ leave_type.min_unit }}" min="{{ leave_type.min_unit }}" placeholder="如 1 或 0.5" required>
+        </div>
+        <div class="field">
+          <label>获得日</label>
+          <input name="valid_from" type="date" value="{{ today }}" required
+                 data-accrual-earned
+                 data-default-months="{{ leave_type.default_valid_months or '' }}"
+                 data-expiry-target="accrual-exp-input">
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>到期清除日（留空永不过期）</label>
+          <input id="accrual-exp-input" name="valid_to" type="date" value="{{ default_valid_to }}">
+        </div>
+        <div class="field">
+          <label>备注（选填）</label>
+          <input name="note" type="text" placeholder="如：10月1日-3日加班">
+        </div>
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primary btn-sm">添加补休</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- 逐笔补休批次明细 -->
+  <div class="section-title">补休获得明细（按最先到期优先自动扣减）</div>
+  {% if stats.batches %}
+  {% for b in stats.batches %}
+  <div class="card card-tight" {% if b.is_expired %}style="opacity: 0.62;"{% endif %}>
+    <div class="row-between">
+      <div class="tnum">
+        <strong>获得 {{ b.total_days|fmt_days }} 天</strong>
+        <span style="font-size: 12px; color: var(--ink-secondary); margin-left: 6px;">获得日 {{ b.valid_from }}</span>
+      </div>
+      {% if b.is_expired %}
+      <span class="tag">已过期清除</span>
+      {% elif b.available_days == 0 %}
+      <span class="tag tag-ok">已休完</span>
+      {% else %}
+      <span class="tag tag-info tnum">剩 {{ b.available_days|fmt_days }} 天</span>
+      {% endif %}
+    </div>
+    <div class="quota-foot tnum">
+      <span>已扣 {{ b.allocated_days|fmt_days }} 天</span>
+      <span>{{ "到期日 " ~ b.valid_to if b.valid_to else "永不过期" }}</span>
+      {% if b.days_left is not none and not b.is_expired and b.available_days > 0 %}
+      <span style="color: var(--warn);">剩 {{ b.days_left }} 天到期</span>
+      {% endif %}
+      {% if b.note %}<span>{{ b.note }}</span>{% endif %}
+    </div>
+    <div style="margin-top: 8px;">
+      <form method="post" action="/accrual/{{ leave_type.id }}/batches/{{ b.id }}/delete" style="margin:0;" onsubmit="return confirm('确认删除该笔补休？');">
+        <button type="submit" class="btn btn-xs btn-danger">删除</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="card empty-state">暂无补休获得记录，可在上方随时添加。</div>
+  {% endif %}
+
+  <!-- 近期补休休假记录 -->
+  {% if records %}
+  <div class="section-title">补休使用记录</div>
+  {% for r in records %}
+  <div class="card card-tight record-card">
+    <div class="record-stripe" style="background: {{ leave_type.color }};"></div>
+    <div class="row-between">
+      <span class="tnum" style="font-weight: 600;">{{ r.start_date }}{% if r.end_date != r.start_date %} 至 {{ r.end_date }}{% endif %}</span>
+      <span class="tag">{{ r.display_status|status_label }}</span>
+    </div>
+    <div class="quota-foot tnum">
+      <span>实休 {{ r.days_used|fmt_days }} 天</span>
+      {% if r.excluded_count > 0 %}<span>已剔除 {{ r.excluded_count }} 天</span>{% endif %}
+      {% if r.remark %}<span>{{ r.remark }}</span>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack">
+  <section class="card card-tight">
+    <div class="row-between">
+      <div class="pills">
+        {% for y in years %}
+        <a href="/settings/holidays?year={{ y }}" class="pill {% if y == year %}active{% endif %}">{{ y }}年</a>
+        {% endfor %}
+      </div>
+      <form method="post" action="/settings/holidays/sync" style="margin: 0;">
+        <input type="hidden" name="year" value="{{ year }}">
+        <button type="submit" class="btn btn-primary btn-xs">同步 {{ year }} 法定假日</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 手动微调/自定义放假或补班（支持日历点击多选） -->
+  <section class="card">
+    <div style="font-size: 14px; font-weight: 600; margin-bottom: 4px;">手动添加放假或补班日</div>
+    <p style="margin: 0 0 10px; font-size: 12px; color: var(--ink-muted);">
+      在下方日历中点击可多选日期（再次点击取消），可跨月连续选择后统一保存。
+    </p>
+    <form id="holiday-custom-form" method="post" action="/settings/holidays/custom" class="stack">
+      <input type="hidden" name="year" value="{{ year }}">
+      <input type="hidden" id="holiday-target-dates" name="target_dates" value="">
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="holiday-day-type">性质</label>
+          <select id="holiday-day-type" name="day_type">
+            <option value="holiday">放假（休）</option>
+            <option value="workday">调休补班（班）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="holiday-name-input">名称（选填）</label>
+          <input id="holiday-name-input" name="name" type="text" placeholder="如：公司周年放假、国庆调休">
+        </div>
+      </div>
+
+      <!-- 多选日期日历 -->
+      <div style="border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
+        <div class="cal-header" style="margin-bottom: 8px;">
+          <button id="hol-prev-btn" type="button" class="btn btn-xs">上月</button>
+          <button id="hol-month-label" type="button" class="cal-month-trigger tnum" aria-expanded="false">
+            <span id="hol-month-text">{{ year }}年{{ init_month }}月</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <button id="hol-next-btn" type="button" class="btn btn-xs">下月</button>
+        </div>
+
+        <div id="hol-month-picker" class="month-picker-panel"></div>
+
+        <div class="cal-weekdays">
+          <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+        </div>
+        <div id="hol-cal-grid" class="cal-grid"></div>
+
+        <div class="row-between" style="margin-top: 10px;">
+          <span id="hol-selected-count" class="tnum" style="font-size: 12px; color: var(--ink-secondary);">已选 0 天</span>
+          <button id="hol-clear-btn" type="button" class="btn btn-xs">清空已选</button>
+        </div>
+        <div id="hol-selected-chips" class="selected-date-chips"></div>
+      </div>
+
+      <div>
+        <button id="hol-submit-btn" type="submit" class="btn btn-primary btn-sm" disabled>保存日期规则</button>
+      </div>
+    </form>
+  </section>
+
+  <div class="section-title">{{ year }} 年已配置日期（{{ items|length }}）</div>
+  {% if items %}
+  <div class="card card-tight stack" style="gap: 8px;">
+    {% for item in items %}
+    <div class="row-between" style="padding: 4px 0; border-bottom: 1px solid #f1f5f9;">
+      <div class="row-wrap" style="gap: 8px;">
+        <span class="tnum" style="font-weight: 600;">{{ item.date }}</span>
+        <span class="tag {% if item.day_type == 'holiday' %}tag-ok{% else %}tag-warn{% endif %}">
+          {{ "休" if item.day_type == 'holiday' else "班" }}
+        </span>
+        <span style="font-size: 13px; color: var(--ink-secondary);">{{ item.name }}</span>
+        {% if item.is_custom %}
+        <span class="tag">自定义</span>
+        {% endif %}
+      </div>
+      <form method="post" action="/settings/holidays/delete" style="margin:0;">
+        <input type="hidden" name="target_date" value="{{ item.date }}">
+        <input type="hidden" name="year" value="{{ year }}">
+        <button type="submit" class="btn btn-xs">移除</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card empty-state">暂无 {{ year }} 年节假日配置，可点击右上角一键同步。</div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const overrides = {{ overrides_json|safe }};
+  let curYear = {{ year }};
+  let curMonth = {{ init_month }};
+  const selectedDates = new Set();
+
+  const monthBtn = document.getElementById("hol-month-label");
+  const monthTextEl = document.getElementById("hol-month-text");
+  const monthPickerPanel = document.getElementById("hol-month-picker");
+  const prevBtn = document.getElementById("hol-prev-btn");
+  const nextBtn = document.getElementById("hol-next-btn");
+  const gridEl = document.getElementById("hol-cal-grid");
+  const countEl = document.getElementById("hol-selected-count");
+  const chipsEl = document.getElementById("hol-selected-chips");
+  const clearBtn = document.getElementById("hol-clear-btn");
+  const hiddenInput = document.getElementById("holiday-target-dates");
+  const submitBtn = document.getElementById("hol-submit-btn");
+  const dayTypeSelect = document.getElementById("holiday-day-type");
+
+  function pad(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function isoDate(y, m, d) {
+    return `${y}-${pad(m)}-${pad(d)}`;
+  }
+
+  function getAccentColor() {
+    return dayTypeSelect && dayTypeSelect.value === "workday" ? "#d97706" : "#059669";
+  }
+
+  function syncSelectionUI() {
+    const sorted = Array.from(selectedDates).sort();
+    hiddenInput.value = sorted.join(",");
+    countEl.textContent = `已选 ${sorted.length} 天`;
+    submitBtn.disabled = sorted.length === 0;
+    submitBtn.textContent = sorted.length > 0 ? `保存已选 ${sorted.length} 天规则` : "保存日期规则";
+
+    chipsEl.innerHTML = "";
+    sorted.forEach((ds) => {
+      const chip = document.createElement("span");
+      chip.className = "date-chip tnum";
+      chip.innerHTML = `${ds} <button type="button" aria-label="移除 ${ds}">×</button>`;
+      chip.querySelector("button").addEventListener("click", () => {
+        selectedDates.delete(ds);
+        renderCalendar();
+        syncSelectionUI();
+      });
+      chipsEl.appendChild(chip);
+    });
+  }
+
+  function renderCalendar() {
+    monthTextEl.textContent = `${curYear}年${curMonth}月`;
+    gridEl.innerHTML = "";
+
+    const firstDay = new Date(curYear, curMonth - 1, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const daysInMonth = new Date(curYear, curMonth, 0).getDate();
+    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+    const startDate = new Date(firstDay);
+    startDate.setDate(startDate.getDate() - startOffset);
+    const accent = getAccentColor();
+
+    for (let i = 0; i < totalCells; i++) {
+      const dt = new Date(startDate);
+      dt.setDate(startDate.getDate() + i);
+      const y = dt.getFullYear();
+      const m = dt.getMonth() + 1;
+      const d = dt.getDate();
+      const ds = isoDate(y, m, d);
+      const isOther = y !== curYear || m !== curMonth;
+      const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
+      const hol = overrides[ds] || null;
+      const isSelected = selectedDates.has(ds);
+
+      const cell = document.createElement("div");
+      cell.className = "cal-cell-full";
+      cell.style.minHeight = "44px";
+      if (isOther) cell.classList.add("cal-other-month");
+      if (isWeekend) cell.classList.add("weekend");
+      if (isSelected) {
+        cell.classList.add("selected");
+        cell.style.background = accent;
+      }
+
+      const badgeHtml = hol
+        ? `<span class="cal-badge ${hol.day_type === "holiday" ? "cal-badge-hol" : "cal-badge-work"}">${
+            hol.day_type === "holiday" ? "休" : "班"
+          }</span>`
+        : "";
+      cell.innerHTML = `<span class="cal-day-num tnum">${d}</span>${badgeHtml}`;
+      cell.addEventListener("click", () => {
+        if (selectedDates.has(ds)) selectedDates.delete(ds);
+        else selectedDates.add(ds);
+        renderCalendar();
+        syncSelectionUI();
+      });
+      gridEl.appendChild(cell);
+    }
+  }
+
+  prevBtn.addEventListener("click", () => {
+    curMonth -= 1;
+    if (curMonth < 1) {
+      curMonth = 12;
+      curYear -= 1;
+    }
+    renderCalendar();
+  });
+
+  nextBtn.addEventListener("click", () => {
+    curMonth += 1;
+    if (curMonth > 12) {
+      curMonth = 1;
+      curYear += 1;
+    }
+    renderCalendar();
+  });
+
+  clearBtn.addEventListener("click", () => {
+    selectedDates.clear();
+    renderCalendar();
+    syncSelectionUI();
+  });
+
+  if (dayTypeSelect) {
+    dayTypeSelect.addEventListener("change", renderCalendar);
+  }
+
+  if (window.initMonthPicker && monthBtn && monthPickerPanel) {
+    window.initMonthPicker({
+      triggerEl: monthBtn,
+      panelEl: monthPickerPanel,
+      getYM: () => ({ year: curYear, month: curMonth }),
+      onSelect: (y, m) => {
+        curYear = y;
+        curMonth = m;
+        renderCalendar();
+      },
+    });
+  }
+
+  renderCalendar();
+  syncSelectionUI();
+})();
+</script>
+{% endblock %}

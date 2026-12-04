@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack">
+  <!-- 新增自定义假期类型 -->
+  <section class="card">
+    <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">新建自定义假期类型</div>
+    <form method="post" action="/settings/types" class="stack" id="new-type-form">
+      <div class="form-grid">
+        <div class="field">
+          <label>假期名称</label>
+          <input name="name" type="text" placeholder="如：探亲假、补休、婚假" required>
+        </div>
+        <div class="field">
+          <label>额度模式</label>
+          <select name="quota_mode" id="new-quota-mode">
+            <option value="fixed">固定周期假（如年假、探亲假）</option>
+            <option value="accrual">灵活补休池（随时加补休）</option>
+            <option value="unlimited">无限制假（随请随记，如病/事假）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>最小休假粒度</label>
+          <select name="min_unit">
+            <option value="1.0">整天（1 天）</option>
+            <option value="0.5">支持半天（0.5 天）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>默认计日预选</label>
+          <select name="count_mode">
+            <option value="workday">仅工作日（跳过周末和节假日）</option>
+            <option value="calendar_day">按自然日（含周末，支持手点剔除）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>标签色</label>
+        <div class="color-swatches">
+          {% for c in PRESET_COLORS %}
+          <label class="swatch-item" title="{{ c.name }}">
+            <input type="radio" name="color" value="{{ c.hex }}" {% if loop.first %}checked{% endif %}>
+            <span class="swatch-circle" style="background: {{ c.hex }};"></span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- 固定周期假专属配置 -->
+      <div id="sec-fixed" class="stack" style="gap: 10px; padding: 10px; border-radius: 8px; background: #fafafa; border: 1px solid var(--border);">
+        <div class="form-grid">
+          <div class="field">
+            <label>默认年度天数（留空不限）</label>
+            <input name="default_days" type="number" step="0.5" min="0.5" placeholder="如 10">
+          </div>
+          <div class="field">
+            <label>默认可分次数（留空不限）</label>
+            <input name="default_max_splits" type="number" min="1" placeholder="如 2">
+          </div>
+          <div class="field">
+            <label>可延至次年几月底（留空不可延）</label>
+            <input name="default_extend_months" type="number" min="1" max="24" placeholder="如 3 表示次年3月底">
+          </div>
+          <div class="field">
+            <label>延期后天数上限（留空不缩减）</label>
+            <input name="default_extend_max_days" type="number" step="0.5" min="0.5" placeholder="如 10">
+          </div>
+        </div>
+        <label style="display: flex; align-items: center; gap: 7px; font-size: 13px;">
+          <input type="checkbox" name="create_current_quota" value="1" checked>
+          同时自动生成 {{ cur_year }} 年度周期额度
+        </label>
+      </div>
+
+      <!-- 补休池专属配置 -->
+      <div id="sec-accrual" class="stack" style="display: none; gap: 10px; padding: 10px; border-radius: 8px; background: #fafafa; border: 1px solid var(--border);">
+        <div class="form-grid">
+          <div class="field">
+            <label>单笔默认有效月数（留空永不过期）</label>
+            <input name="default_valid_months" type="number" min="1" max="36" placeholder="如 3（3个月后清零）">
+          </div>
+          <div class="field">
+            <label>累计上限提醒天数（留空不提醒）</label>
+            <input name="max_balance_warning" type="number" step="0.5" min="0.5" placeholder="如 5 或 7">
+          </div>
+        </div>
+        <span class="field-hint">提示：两项可单独配置或同时配置。超过累计上限时不会阻断记账，会在首页持续提醒尽快休假。</span>
+      </div>
+
+      <div class="field">
+        <label>说明（选填）</label>
+        <input name="description" type="text" placeholder="记录单位具体休假政策，便于随时对照">
+      </div>
+
+      <div>
+        <button type="submit" class="btn btn-primary btn-sm">创建假期类型</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- 已有假期类型列表 -->
+  <div class="section-title">已配置的假期类型（{{ types|length }}）</div>
+  {% for t in types %}
+  <div class="card card-tight" {% if t.is_archived %}style="opacity: 0.6;"{% endif %}>
+    <div class="row-between">
+      <div class="row-wrap" style="gap: 7px;">
+        <span class="color-dot" style="background: {{ t.color }};"></span>
+        <span style="font-weight: 600;">{{ t.name }}</span>
+        <span class="tag">
+          {% if t.quota_mode == 'fixed' %}固定周期{% elif t.quota_mode == 'accrual' %}补休池{% else %}无限制{% endif %}
+        </span>
+        <span class="tag tnum">粒度 {{ t.min_unit|fmt_days }}天</span>
+        {% if t.is_archived %}<span class="tag">已停用</span>{% endif %}
+      </div>
+      <form method="post" action="/settings/types/{{ t.id }}/toggle-archive" style="margin:0;">
+        <button type="submit" class="btn btn-xs">{{ "重新启用" if t.is_archived else "停用" }}</button>
+      </form>
+    </div>
+
+    <div class="quota-foot tnum">
+      <span>{{ "默认工作日" if t.count_mode == 'workday' else "默认自然日" }}</span>
+      {% if t.quota_mode == 'fixed' %}
+        <span>默认 {{ t.default_days|fmt_days }} 天</span>
+        <span>可分 {{ t.default_max_splits if t.default_max_splits else '不限' }} 次</span>
+        {% if t.default_extend_months %}
+        <span>可延 {{ t.default_extend_months }} 月（上限 {{ t.default_extend_max_days|fmt_days if t.default_extend_max_days else '不缩减' }}）</span>
+        {% endif %}
+      {% elif t.quota_mode == 'accrual' %}
+        <span>{{ "单笔 " ~ t.default_valid_months ~ " 个月有效" if t.default_valid_months else "永不过期" }}</span>
+        {% if t.max_balance_warning %}
+        <span>累计上限提醒 {{ t.max_balance_warning|fmt_days }} 天</span>
+        {% endif %}
+      {% endif %}
+      <span>有效记录 {{ t.record_count }} 条</span>
+    </div>
+
+    <details style="margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px;">
+      <summary>编辑规则</summary>
+      <form method="post" action="/settings/types/{{ t.id }}/update" class="stack" style="margin-top: 10px;">
+        <div class="form-grid">
+          <div class="field">
+            <label>名称</label>
+            <input name="name" type="text" value="{{ t.name }}" required>
+          </div>
+          <div class="field">
+            <label>额度模式</label>
+            <select name="quota_mode">
+              <option value="fixed" {% if t.quota_mode == 'fixed' %}selected{% endif %}>固定周期假</option>
+              <option value="accrual" {% if t.quota_mode == 'accrual' %}selected{% endif %}>灵活补休池</option>
+              <option value="unlimited" {% if t.quota_mode == 'unlimited' %}selected{% endif %}>无限制假</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>最小粒度</label>
+            <select name="min_unit">
+              <option value="1.0" {% if t.min_unit == 1.0 %}selected{% endif %}>1 天</option>
+              <option value="0.5" {% if t.min_unit == 0.5 %}selected{% endif %}>0.5 天</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>默认计日</label>
+            <select name="count_mode">
+              <option value="workday" {% if t.count_mode == 'workday' %}selected{% endif %}>工作日</option>
+              <option value="calendar_day" {% if t.count_mode == 'calendar_day' %}selected{% endif %}>自然日</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>标签色</label>
+          <div class="color-swatches">
+            {% for c in PRESET_COLORS %}
+            <label class="swatch-item">
+              <input type="radio" name="color" value="{{ c.hex }}" {% if t.color == c.hex %}checked{% endif %}>
+              <span class="swatch-circle" style="background: {{ c.hex }};"></span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label>固定假默认天数</label>
+            <input name="default_days" type="number" step="0.5" min="0.5" value="{{ t.default_days if t.default_days is not none else '' }}">
+          </div>
+          <div class="field">
+            <label>固定假默认次数</label>
+            <input name="default_max_splits" type="number" min="1" value="{{ t.default_max_splits if t.default_max_splits is not none else '' }}">
+          </div>
+          <div class="field">
+            <label>默认延期月数</label>
+            <input name="default_extend_months" type="number" min="1" max="24" value="{{ t.default_extend_months if t.default_extend_months is not none else '' }}">
+          </div>
+          <div class="field">
+            <label>延期天数上限</label>
+            <input name="default_extend_max_days" type="number" step="0.5" min="0.5" value="{{ t.default_extend_max_days if t.default_extend_max_days is not none else '' }}">
+          </div>
+          <div class="field">
+            <label>补休单笔有效月数</label>
+            <input name="default_valid_months" type="number" min="1" max="36" value="{{ t.default_valid_months if t.default_valid_months is not none else '' }}">
+          </div>
+          <div class="field">
+            <label>补休上限提醒天数</label>
+            <input name="max_balance_warning" type="number" step="0.5" min="0.5" value="{{ t.max_balance_warning if t.max_balance_warning is not none else '' }}">
+          </div>
+        </div>
+        <div class="field">
+          <label>说明</label>
+          <input name="description" type="text" value="{{ t.description }}">
+        </div>
+        <div>
+          <button type="submit" class="btn btn-primary btn-xs">保存修改</button>
+        </div>
+      </form>
+    </details>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const modeSel = document.getElementById("new-quota-mode");
+  const secFixed = document.getElementById("sec-fixed");
+  const secAccrual = document.getElementById("sec-accrual");
+  function syncMode() {
+    if (!modeSel) return;
+    secFixed.style.display = modeSel.value === "fixed" ? "flex" : "none";
+    secAccrual.style.display = modeSel.value === "accrual" ? "flex" : "none";
+  }
+  if (modeSel) {
+    modeSel.addEventListener("change", syncMode);
+    syncMode();
+  }
+})();
+</script>
+{% endblock %}

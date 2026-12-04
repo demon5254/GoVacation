@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>{{ page_title or "假期总览" }} - GoVacation</title>
+  <link rel="stylesheet" href="/static/css/app.css?v=2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a href="/" class="icon-btn" aria-label="返回主页" title="返回主页">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"></path>
+          </svg>
+        </a>
+        <h1 class="topbar-title">{{ page_title or "假期总览" }}</h1>
+      </div>
+      <div class="topbar-right">
+        {% block topbar_right %}{% endblock %}
+        <button id="drawer-open-btn" class="icon-btn" type="button" aria-label="打开菜单" title="菜单">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="nav-drawer" class="drawer" aria-label="主导航菜单">
+    <div class="drawer-header">
+      <span class="drawer-brand">GoVacation</span>
+      <button id="drawer-close-btn" class="icon-btn" type="button" aria-label="关闭菜单">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <nav class="drawer-nav">
+      <div class="drawer-section-label">常用</div>
+      <a href="/" class="drawer-link {% if active_nav == 'dashboard' %}active{% endif %}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+        </svg>
+        假期总览
+      </a>
+      <a href="/calendar" class="drawer-link {% if active_nav == 'calendar' %}active{% endif %}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
+        日历视图
+      </a>
+      <a href="/records" class="drawer-link {% if active_nav == 'records' %}active{% endif %}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6"></line>
+          <line x1="8" y1="12" x2="21" y2="12"></line>
+          <line x1="8" y1="18" x2="21" y2="18"></line>
+          <line x1="3" y1="6" x2="3.01" y2="6"></line>
+          <line x1="3" y1="12" x2="3.01" y2="12"></line>
+          <line x1="3" y1="18" x2="3.01" y2="18"></line>
+        </svg>
+        休假记录
+      </a>
+
+      <div class="drawer-section-label">配置与维护</div>
+      <a href="/settings/types" class="drawer-link {% if active_nav == 'settings_types' %}active{% endif %}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+          <line x1="7" y1="7" x2="7.01" y2="7"></line>
+        </svg>
+        假期类型与规则
+      </a>
+      <a href="/settings/quotas" class="drawer-link {% if active_nav == 'settings_quotas' %}active{% endif %}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"></circle>
+          <polyline points="12 7 12 12 15 15"></polyline>
+        </svg>
+        周期额度管理
+      </a>
+      <a href="/settings/holidays" class="drawer-link {% if active_nav == 'settings_holidays' %}active{% endif %}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+          <path d="M9 16l2 2 4-4"></path>
+        </svg>
+        节假日与调休
+      </a>
+      <a href="/settings/account" class="drawer-link {% if active_nav == 'settings_account' %}active{% endif %}">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+        账号与数据备份
+      </a>
+    </nav>
+    <div class="drawer-footer">
+      <span class="drawer-user">{{ user.display_name or user.username }}</span>
+      <form method="post" action="/logout" style="margin:0;">
+        <button type="submit" class="btn btn-xs">退出登录</button>
+      </form>
+    </div>
+  </aside>
+
+  <main class="page-shell">
+    {% if user and user.must_change_password == 1 %}
+    <div class="banner banner-warn" style="margin-bottom: 12px; align-items: center;">
+      <span>您当前正在使用初始密码，为了账号安全，请尽快修改登录密码。</span>
+      <button type="button" class="btn btn-xs btn-primary" data-open-modal="modal-change-init-pwd">立即修改</button>
+    </div>
+    {% endif %}
+    {% if msg %}
+    <div class="banner banner-ok" style="margin-bottom: 12px;">{{ msg }}</div>
+    {% endif %}
+    {% if err %}
+    <div class="banner banner-danger" style="margin-bottom: 12px;">{{ err }}</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  {% if user and user.must_change_password == 1 %}
+  <div id="modal-change-init-pwd" class="modal-backdrop {% if request.query_params.get('prompt_pwd') == '1' %}open{% endif %}">
+    <div class="modal-box">
+      <h3 class="modal-title">首次登录请修改初始密码</h3>
+      <div class="modal-body" style="margin-bottom: 12px;">
+        您当前仍在使用管理员分配的初始密码（默认 <strong class="tnum">123456</strong>），建议立即修改为个人密码。
+      </div>
+      <form method="post" action="/settings/account/password" class="stack">
+        <input type="hidden" name="next_url" value="{{ request.url.path }}">
+        <div class="field">
+          <label>当前初始密码</label>
+          <input name="old_password" type="password" placeholder="初始密码默认 123456" required>
+        </div>
+        <div class="field">
+          <label>新密码（至少 6 位）</label>
+          <input name="new_password" type="password" minlength="6" required>
+        </div>
+        <div class="field">
+          <label>确认新密码</label>
+          <input name="confirm_password" type="password" minlength="6" required>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-sm" data-close-modal>稍后再说</button>
+          <button type="submit" class="btn btn-primary btn-sm">确认修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <script src="/static/js/app.js?v=2"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

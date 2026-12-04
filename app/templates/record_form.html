@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+
+{% block topbar_right %}
+<a href="javascript:history.back()" class="btn btn-sm">返回</a>
+{% endblock %}
+
+{% block content %}
+<div id="leave-picker-app"
+     class="stack"
+     data-options='{{ options_json }}'
+     data-initial-key="{{ initial_key }}"
+     data-initial-days='{{ initial_days_json }}'
+     data-submit-url="{{ submit_url }}"
+     data-init-year="{{ init_year }}"
+     data-init-month="{{ init_month }}"
+     {% if record %}data-edit-record-id="{{ record.id }}"{% endif %}>
+
+  {% if not options %}
+  <div class="card empty-state">
+    当前没有可用的假期类型或周期额度，请先前往设置添加。
+    <div style="margin-top: 12px;">
+      <a href="/settings/types" class="btn btn-primary btn-sm">配置假期类型</a>
+    </div>
+  </div>
+  {% else %}
+
+  <div id="form-error-box" class="banner banner-danger" style="display: none;"></div>
+
+  <!-- 1. 选择假期类型/额度 -->
+  <section class="card card-tight">
+    <div class="field">
+      <label for="quota-select">选择假期</label>
+      <select id="quota-select">
+        {% for opt in options %}
+        <option value="{{ opt.key }}" {% if opt.key == initial_key %}selected{% endif %}>
+          {{ opt.label }}（{{ opt.sub_label }}）
+        </option>
+        {% endfor %}
+      </select>
+      <span id="option-meta-hint" class="field-hint"></span>
+    </div>
+  </section>
+
+  <!-- 2. 内嵌交互日历选择器（支持点击月份直选、上下连续滑动跨月选日、1天与0.5天分块） -->
+  <section class="card card-tight">
+    <div class="cal-header">
+      <button id="cal-prev-btn" type="button" class="btn btn-xs">上月</button>
+      <button id="cal-month-label" type="button" class="cal-month-trigger tnum" aria-expanded="false">
+        <span id="cal-month-text">{{ init_year }}年{{ init_month }}月</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+      <button id="cal-next-btn" type="button" class="btn btn-xs">下月</button>
+    </div>
+
+    <div id="cal-month-picker" class="month-picker-panel"></div>
+
+    <div class="row-between" style="margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
+      <span style="font-size: 11px; color: var(--ink-muted);">上下滑动可跨月连选，点起止后再轻点微调</span>
+      <div class="row-wrap" style="gap: 4px;">
+        <button id="btn-skip-hol" type="button" class="btn btn-xs">跳过假日</button>
+        <button id="btn-all-days" type="button" class="btn btn-xs">含自然日</button>
+        <button id="btn-clear-days" type="button" class="btn btn-xs">清空</button>
+      </div>
+    </div>
+
+    <div class="cal-weekdays">
+      <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+    </div>
+    <div id="cal-scroll-viewport" class="cal-scroll-viewport">
+      <div id="cal-grid" class="cal-grid"></div>
+    </div>
+
+    <div style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--ink-muted);">
+      <span><span class="cal-badge-hol">休</span> 法定假日</span>
+      <span><span class="cal-badge-work">班</span> 调休补班</span>
+      <span>灰底：相邻月份（可直接点选）</span>
+      <span>斜纹：已有休假占用</span>
+    </div>
+  </section>
+
+  <!-- 3. 备注与高级项 -->
+  <section class="card card-tight stack" style="gap: 10px;">
+    <div class="field">
+      <label for="remark-input">备注（选填）</label>
+      <input id="remark-input" type="text" value="{{ record.remark if record else '' }}" placeholder="如：回老家探亲、体检、出行">
+    </div>
+    <details>
+      <summary>高级选项</summary>
+      <label style="display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink-secondary);">
+        <input id="counts-split-input" type="checkbox" {% if not record or record.counts_split == 1 %}checked{% endif %}>
+        本次休假计入 1 次拆分次数（特殊补录可取消勾选）
+      </label>
+    </details>
+  </section>
+
+  <!-- 4. 吸底实时结算栏 -->
+  <div class="sticky-summary">
+    <div style="min-width: 0;">
+      <div id="summary-main" class="tnum" style="font-size: 14px; font-weight: 600;">请在日历上点选休假日期</div>
+      <div id="summary-sub" class="tnum" style="font-size: 11px; color: var(--ink-muted); margin-top: 2px;"></div>
+    </div>
+    <button id="btn-save-record" type="button" class="btn btn-primary" disabled>保存休假</button>
+  </div>
+
+  <!-- 最后一次拆分未用完剩余天数的二次确认弹窗 -->
+  <div id="confirm-last-split-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <h3 class="modal-title">最后一次拆分提醒</h3>
+      <div id="confirm-last-split-msg" class="modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" data-close-modal>返回修改</button>
+        <button id="btn-confirm-last-split" type="button" class="btn btn-primary btn-sm">仍要提交</button>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/calendar_picker.js?v=2"></script>
+{% endblock %}

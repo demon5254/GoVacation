@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>登录 - GoVacation</title>
+  <link rel="stylesheet" href="/static/css/app.css?v=2">
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="login-card">
+      <div style="margin-bottom: 20px;">
+        <h1 style="margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em;">GoVacation</h1>
+        <p style="margin: 4px 0 0; font-size: 13px; color: var(--ink-muted);">个人假期记录与规划</p>
+      </div>
+
+      {% if error %}
+      <div class="banner banner-danger" style="margin-bottom: 14px;">{{ error }}</div>
+      {% endif %}
+
+      <form method="post" action="/login" class="stack">
+        <div class="field">
+          <label for="username">账号</label>
+          <input id="username" name="username" type="text" value="{{ username }}" required autocomplete="username" autofocus>
+        </div>
+        <div class="field">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password">
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" style="margin-top: 4px;">登录</button>
+      </form>
+      <p style="margin: 14px 0 0; font-size: 11px; color: var(--ink-muted); text-align: center;">
+        账号由系统管理员后台分配，暂不开放自助注册
+      </p>
+    </div>
+  </div>
+</body>
+</html>

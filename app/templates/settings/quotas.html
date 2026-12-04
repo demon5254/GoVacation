@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack">
+  <!-- 一键生成年度额度 -->
+  <section class="card card-tight">
+    <div class="row-between">
+      <div>
+        <div style="font-size: 14px; font-weight: 600;">跨年快捷生成</div>
+        <div style="font-size: 12px; color: var(--ink-muted);">按各固定假期的默认天数、次数与延期规则一键生成整年额度</div>
+      </div>
+      <form method="post" action="/settings/quotas/generate-year" class="row-wrap" style="margin:0; gap: 6px;">
+        <input name="target_year" type="number" value="{{ next_year }}" min="2020" max="2100"
+               style="width: 74px; min-height: 30px; padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: 7px;" class="tnum">
+        <button type="submit" class="btn btn-primary btn-xs">生成</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 手动新增一笔周期额度 -->
+  <section class="card">
+    <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">手动新增固定周期额度</div>
+    {% if not fixed_types %}
+    <div class="empty-state" style="padding: 16px;">暂无固定周期类型的假期，请先在「假期类型与规则」中新建。</div>
+    {% else %}
+    <form method="post" action="/settings/quotas" class="stack">
+      <div class="form-grid">
+        <div class="field">
+          <label>假期类型</label>
+          <select name="type_id" required>
+            {% for t in fixed_types %}
+            <option value="{{ t.id }}">{{ t.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label>周期标签</label>
+          <input name="period_label" type="text" value="{{ cur_year }}年度" required>
+        </div>
+        <div class="field">
+          <label>总天数（留空不限）</label>
+          <input name="total_days" type="number" step="0.5" min="0.5" placeholder="如 10">
+        </div>
+        <div class="field">
+          <label>可分次数（留空不限）</label>
+          <input name="max_splits" type="number" min="1" placeholder="如 2">
+        </div>
+        <div class="field">
+          <label>生效日期</label>
+          <input name="valid_from" type="date" value="{{ cur_year }}-01-01" required>
+        </div>
+        <div class="field">
+          <label>原周期截止日</label>
+          <input name="valid_to" type="date" value="{{ cur_year }}-12-31">
+        </div>
+        <div class="field">
+          <label>延期截止日（可选）</label>
+          <input name="extend_to" type="date">
+        </div>
+        <div class="field">
+          <label>延期天数上限（留空不缩减）</label>
+          <input name="extend_max_days" type="number" step="0.5" min="0.5" placeholder="如 10">
+        </div>
+      </div>
+      <div class="field">
+        <label>备注（选填）</label>
+        <input name="note" type="text" placeholder="如：工龄满10年调增">
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primary btn-sm">保存额度</button>
+      </div>
+    </form>
+    {% endif %}
+  </section>
+
+  <!-- 已有固定周期额度列表 -->
+  <div class="section-title">已配置的固定周期额度（{{ quotas|length }}）</div>
+  {% for q in quotas %}
+  <div class="card card-tight">
+    <div class="row-between">
+      <a href="/quotas/{{ q.id }}" class="row-wrap" style="gap: 7px;">
+        <span class="color-dot" style="background: {{ q.type_color }};"></span>
+        <span style="font-weight: 600;">{{ q.type_name }}</span>
+        <span class="tag">{{ q.period_label }}</span>
+      </a>
+      <form method="post" action="/settings/quotas/{{ q.id }}/delete" style="margin:0;" onsubmit="return confirm('确认删除该周期额度？');">
+        <button type="submit" class="btn btn-xs btn-danger">删除</button>
+      </form>
+    </div>
+    <div class="quota-foot tnum">
+      <span>总额 {{ q.total_days|fmt_days }} 天</span>
+      <span>可分 {{ q.max_splits if q.max_splits else '不限' }} 次</span>
+      <span>{{ q.valid_from }} 至 {{ q.valid_to or '不限' }}</span>
+      {% if q.extend_to %}
+      <span>可延至 {{ q.extend_to }}（上限 {{ q.extend_max_days|fmt_days if q.extend_max_days is not none else '不缩减' }}）</span>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,438 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack">
+  <section class="card card-tight">
+    <div class="cal-header">
+      <button id="view-prev-btn" type="button" class="btn btn-xs">上月</button>
+      <div class="row-wrap" style="gap: 6px;">
+        <button id="view-month-label" type="button" class="cal-month-trigger tnum" aria-expanded="false">
+          <span id="view-month-text">{{ year }}年{{ month }}月</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+        <button id="view-today-btn" type="button" class="btn btn-xs" style="{% if year == today_y and month == today_m %}display: none;{% endif %}">今</button>
+      </div>
+      <button id="view-next-btn" type="button" class="btn btn-xs">下月</button>
+    </div>
+
+    <div id="view-month-picker" class="month-picker-panel"></div>
+
+    <div class="cal-weekdays">
+      <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+    </div>
+
+    <div id="view-cal-viewport" class="cal-scroll-viewport view-mode">
+      <div id="view-cal-grid" class="cal-grid"></div>
+    </div>
+
+    <div id="view-legend" class="row-wrap" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--ink-secondary);"></div>
+  </section>
+
+  <!-- 点选日期明细面板 -->
+  <section id="day-detail-panel" class="card">
+    <div style="font-size: 13px; color: var(--ink-muted);">上下滑动可连续浏览前后月，点击任意日期查看当天休假安排。</div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const initialMonths = {{ initial_months_json|safe }};
+  const todayIso = "{{ today_iso }}";
+  const todayY = {{ today_y }};
+  const todayM = {{ today_m }};
+
+  const monthLabelBtn = document.getElementById("view-month-label");
+  const monthTextEl = document.getElementById("view-month-text");
+  const monthPickerPanel = document.getElementById("view-month-picker");
+  const prevBtn = document.getElementById("view-prev-btn");
+  const nextBtn = document.getElementById("view-next-btn");
+  const todayBtn = document.getElementById("view-today-btn");
+  const viewportEl = document.getElementById("view-cal-viewport");
+  const gridEl = document.getElementById("view-cal-grid");
+  const legendEl = document.getElementById("view-legend");
+  const panel = document.getElementById("day-detail-panel");
+
+  const monthCache = new Map();
+  const pendingFetches = new Map();
+  Object.keys(initialMonths).forEach((k) => monthCache.set(k, initialMonths[k]));
+
+  let focusedYear = {{ year }};
+  let focusedMonth = {{ month }};
+  let rangeStartYM = null;
+  let rangeEndYM = null;
+  let activeIso = "";
+  let isExtending = false;
+  let ignoreScrollUntil = 0;
+  let scrollRafId = null;
+
+  function pad(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function ymKey(y, m) {
+    return `${y}-${pad(m)}`;
+  }
+
+  function ymIndex(y, m) {
+    return y * 12 + (m - 1);
+  }
+
+  function addMonthYM(y, m, delta) {
+    const total = y * 12 + (m - 1) + delta;
+    return { year: Math.floor(total / 12), month: (total % 12) + 1 };
+  }
+
+  function isoDate(y, m, d) {
+    return `${y}-${pad(m)}-${pad(d)}`;
+  }
+
+  function esc(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function fetchMonthData(y, m) {
+    const key = ymKey(y, m);
+    if (monthCache.has(key)) return monthCache.get(key);
+    if (pendingFetches.has(key)) return pendingFetches.get(key);
+    const p = fetch(`/api/calendar-view-data?year=${y}&month=${m}`)
+      .then((res) => res.json())
+      .then((data) => {
+        monthCache.set(key, data);
+        pendingFetches.delete(key);
+        return data;
+      })
+      .catch(() => {
+        pendingFetches.delete(key);
+        return { year: y, month: m, holidays: {}, by_date: {}, legend: [] };
+      });
+    pendingFetches.set(key, p);
+    return p;
+  }
+
+  async function ensureMonthsRangeLoaded(startYM, endYM) {
+    const tasks = [];
+    let cur = { year: startYM.year, month: startYM.month };
+    while (ymIndex(cur.year, cur.month) <= ymIndex(endYM.year, endYM.month)) {
+      tasks.push(fetchMonthData(cur.year, cur.month));
+      cur = addMonthYM(cur.year, cur.month, 1);
+    }
+    await Promise.all(tasks);
+  }
+
+  function getHoliday(iso) {
+    const m = monthCache.get(iso.slice(0, 7));
+    return m && m.holidays ? m.holidays[iso] || null : null;
+  }
+
+  function getEntries(iso) {
+    const m = monthCache.get(iso.slice(0, 7));
+    return m && m.by_date ? m.by_date[iso] || [] : [];
+  }
+
+  function updateLegend() {
+    const m = monthCache.get(ymKey(focusedYear, focusedMonth));
+    const legend = (m && m.legend) || [];
+    if (legend.length === 0) {
+      legendEl.style.display = "none";
+      legendEl.innerHTML = "";
+      return;
+    }
+    legendEl.style.display = "flex";
+    legendEl.innerHTML = legend
+      .map(
+        (lg) => `<span class="row-wrap" style="gap: 5px;">
+          <span class="color-dot" style="background: ${esc(lg.color)};"></span>
+          ${esc(lg.name)}
+        </span>`
+      )
+      .join("");
+  }
+
+  function updateMonthEmphasis() {
+    const activeYM = ymKey(focusedYear, focusedMonth);
+    if (monthTextEl) {
+      monthTextEl.textContent = `${focusedYear}年${focusedMonth}月`;
+    }
+    if (todayBtn) {
+      todayBtn.style.display = focusedYear === todayY && focusedMonth === todayM ? "none" : "";
+    }
+    const cells = gridEl.children;
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      cell.classList.toggle("cal-other-month", cell.dataset.ym !== activeYM);
+    }
+    updateLegend();
+  }
+
+  function renderDayDetail(iso) {
+    activeIso = iso;
+    gridEl.querySelectorAll("[data-view-day]").forEach((c) => {
+      c.classList.toggle("active-day", c.dataset.viewDay === iso);
+    });
+
+    const entries = getEntries(iso);
+    const hol = getHoliday(iso);
+    const holBadge = hol
+      ? `<span class="tag ${hol.day_type === "holiday" ? "tag-ok" : "tag-warn"}">${esc(hol.name)}（${hol.day_type === "holiday" ? "休" : "班"}）</span>`
+      : "";
+
+    if (entries.length === 0) {
+      panel.innerHTML = `
+        <div class="row-between">
+          <div class="row-wrap"><strong class="tnum">${esc(iso)}</strong>${holBadge}</div>
+          <a href="/records/new?date=${encodeURIComponent(iso)}" class="btn btn-primary btn-xs">安排休假</a>
+        </div>
+        <div style="margin-top: 8px; font-size: 13px; color: var(--ink-muted);">该日暂无休假安排。</div>
+      `;
+      return;
+    }
+
+    const listHtml = entries
+      .map(
+        (e) => `
+      <div class="card card-tight record-card" style="background:#fafafa; margin-top: 8px;">
+        <div class="record-stripe" style="background:${esc(e.type_color)};"></div>
+        <div class="row-between">
+          <span style="font-weight:600;">${esc(e.type_name)} · ${esc(e.period_text)}</span>
+          <span class="tag">${esc(e.status_label)}</span>
+        </div>
+        <div class="quota-foot tnum" style="margin-top:4px;">
+          <span>整次区间 ${esc(e.start_date)} 至 ${esc(e.end_date)}</span>
+          <span>共 ${esc(e.days_used_text)} 天</span>
+          ${e.remark ? `<span>${esc(e.remark)}</span>` : ""}
+        </div>
+        <div class="row-wrap" style="margin-top:8px;">
+          <a href="/records/${e.record_id}/edit" class="btn btn-xs">编辑此次休假</a>
+        </div>
+      </div>`
+      )
+      .join("");
+
+    panel.innerHTML = `
+      <div class="row-between">
+        <div class="row-wrap"><strong class="tnum">${esc(iso)}</strong>${holBadge}</div>
+        <a href="/records/new?date=${encodeURIComponent(iso)}" class="btn btn-xs">添加休假</a>
+      </div>
+      ${listHtml}
+    `;
+  }
+
+  function renderContinuousGrid() {
+    if (!rangeStartYM || !rangeEndYM) return;
+    const firstDay = new Date(rangeStartYM.year, rangeStartYM.month - 1, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const gridStart = new Date(firstDay);
+    gridStart.setDate(gridStart.getDate() - startOffset);
+
+    const lastDay = new Date(rangeEndYM.year, rangeEndYM.month, 0);
+    const endOffset = 6 - ((lastDay.getDay() + 6) % 7);
+    const gridEnd = new Date(lastDay);
+    gridEnd.setDate(gridEnd.getDate() + endOffset);
+
+    const activeYM = ymKey(focusedYear, focusedMonth);
+    const frag = document.createDocumentFragment();
+
+    const cur = new Date(gridStart);
+    while (cur <= gridEnd) {
+      const y = cur.getFullYear();
+      const m = cur.getMonth() + 1;
+      const d = cur.getDate();
+      const iso = isoDate(y, m, d);
+      const cellYM = ymKey(y, m);
+      const wd = cur.getDay();
+      const isWeekend = wd === 0 || wd === 6;
+      const hol = getHoliday(iso);
+      const entries = getEntries(iso);
+
+      const cell = document.createElement("div");
+      cell.className = "view-cal-cell";
+      cell.dataset.viewDay = iso;
+      cell.dataset.ym = cellYM;
+      if (cellYM !== activeYM) cell.classList.add("cal-other-month");
+      if (iso === todayIso) cell.classList.add("today");
+      if (iso === activeIso) cell.classList.add("active-day");
+
+      const badgeHtml = hol
+        ? `<span class="cal-badge ${hol.day_type === "holiday" ? "cal-badge-hol" : "cal-badge-work"}">${
+            hol.day_type === "holiday" ? "休" : "班"
+          }</span>`
+        : "";
+      const dayLabel = d === 1 ? `${m}月1` : String(d);
+      const barsHtml = entries
+        .map(
+          (e) =>
+            `<div class="view-cal-bar ${e.period === "AM" ? "am" : e.period === "PM" ? "pm" : ""}" style="background:${esc(
+              e.type_color
+            )};" title="${esc(e.type_name)} ${esc(e.period_text)}"></div>`
+        )
+        .join("");
+
+      cell.innerHTML = `
+        <div class="row-between" style="gap: 2px;">
+          <span class="tnum" style="font-size: ${d === 1 ? "11px" : "12px"}; font-weight: 600; color: ${
+        d === 1 ? "var(--accent)" : isWeekend ? "#9ca3af" : "#111827"
+      };">${dayLabel}</span>
+          ${badgeHtml}
+        </div>
+        <div class="view-cal-bars">${barsHtml}</div>
+      `;
+      cell.addEventListener("click", () => renderDayDetail(iso));
+      frag.appendChild(cell);
+
+      cur.setDate(cur.getDate() + 1);
+    }
+
+    gridEl.innerHTML = "";
+    gridEl.appendChild(frag);
+  }
+
+  function scrollToMonth(y, m, behavior) {
+    const firstIso = isoDate(y, m, 1);
+    const targetCell = gridEl.querySelector(`[data-view-day="${firstIso}"]`);
+    if (!targetCell) return;
+    const rowPeek = Math.min(34, Math.round(targetCell.offsetHeight * 0.6));
+    const destTop = Math.max(0, targetCell.offsetTop - rowPeek);
+    ignoreScrollUntil = Date.now() + (behavior === "smooth" ? 420 : 120);
+    if (behavior === "smooth") {
+      viewportEl.scrollTo({ top: destTop, behavior: "smooth" });
+    } else {
+      viewportEl.scrollTop = destTop;
+    }
+  }
+
+  async function jumpToMonth(y, m, smooth) {
+    focusedYear = y;
+    focusedMonth = m;
+    const targetIdx = ymIndex(y, m);
+    const inLoadedSafeZone =
+      rangeStartYM &&
+      rangeEndYM &&
+      targetIdx >= ymIndex(rangeStartYM.year, rangeStartYM.month) + 1 &&
+      targetIdx <= ymIndex(rangeEndYM.year, rangeEndYM.month) - 1;
+
+    if (inLoadedSafeZone) {
+      updateMonthEmphasis();
+      scrollToMonth(y, m, smooth ? "smooth" : "auto");
+      return;
+    }
+
+    rangeStartYM = addMonthYM(y, m, -2);
+    rangeEndYM = addMonthYM(y, m, 2);
+    await ensureMonthsRangeLoaded(rangeStartYM, rangeEndYM);
+    renderContinuousGrid();
+    updateMonthEmphasis();
+    scrollToMonth(y, m, "auto");
+  }
+
+  async function extendTopMonths() {
+    if (isExtending || !rangeStartYM) return;
+    isExtending = true;
+    try {
+      const nextStart = addMonthYM(rangeStartYM.year, rangeStartYM.month, -2);
+      const prevEndToFetch = addMonthYM(rangeStartYM.year, rangeStartYM.month, -1);
+      await ensureMonthsRangeLoaded(nextStart, prevEndToFetch);
+      const prevHeight = viewportEl.scrollHeight;
+      const prevTop = viewportEl.scrollTop;
+      rangeStartYM = nextStart;
+      renderContinuousGrid();
+      const delta = viewportEl.scrollHeight - prevHeight;
+      ignoreScrollUntil = Date.now() + 100;
+      viewportEl.scrollTop = prevTop + delta;
+    } finally {
+      isExtending = false;
+    }
+  }
+
+  async function extendBottomMonths() {
+    if (isExtending || !rangeEndYM) return;
+    isExtending = true;
+    try {
+      const nextStartToFetch = addMonthYM(rangeEndYM.year, rangeEndYM.month, 1);
+      const nextEnd = addMonthYM(rangeEndYM.year, rangeEndYM.month, 2);
+      await ensureMonthsRangeLoaded(nextStartToFetch, nextEnd);
+      const prevTop = viewportEl.scrollTop;
+      rangeEndYM = nextEnd;
+      renderContinuousGrid();
+      viewportEl.scrollTop = prevTop;
+    } finally {
+      isExtending = false;
+    }
+  }
+
+  function detectFocusedMonthFromScroll() {
+    if (Date.now() < ignoreScrollUntil) return;
+    const midY = viewportEl.scrollTop + viewportEl.clientHeight * 0.44;
+    const cells = gridEl.children;
+    for (let i = 0; i < cells.length; i += 7) {
+      const cell = cells[i];
+      const top = cell.offsetTop;
+      const bottom = top + cell.offsetHeight + 4;
+      if (midY >= top && midY <= bottom) {
+        const rep = cells[Math.min(i + 3, cells.length - 1)] || cell;
+        const ym = rep.dataset.ym;
+        if (ym) {
+          const [ny, nm] = ym.split("-").map(Number);
+          if (ny !== focusedYear || nm !== focusedMonth) {
+            focusedYear = ny;
+            focusedMonth = nm;
+            updateMonthEmphasis();
+          }
+        }
+        break;
+      }
+    }
+
+    if (viewportEl.scrollTop < 90) {
+      extendTopMonths();
+    } else if (viewportEl.scrollHeight - viewportEl.scrollTop - viewportEl.clientHeight < 110) {
+      extendBottomMonths();
+    }
+  }
+
+  viewportEl.addEventListener("scroll", () => {
+    if (scrollRafId) return;
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      detectFocusedMonthFromScroll();
+    });
+  });
+
+  if (window.initMonthPicker && monthLabelBtn && monthPickerPanel) {
+    window.initMonthPicker({
+      triggerEl: monthLabelBtn,
+      panelEl: monthPickerPanel,
+      getYM: () => ({ year: focusedYear, month: focusedMonth }),
+      onSelect: (y, m) => jumpToMonth(y, m, false),
+    });
+  }
+
+  prevBtn.addEventListener("click", () => {
+    const prev = addMonthYM(focusedYear, focusedMonth, -1);
+    jumpToMonth(prev.year, prev.month, true);
+  });
+
+  nextBtn.addEventListener("click", () => {
+    const next = addMonthYM(focusedYear, focusedMonth, 1);
+    jumpToMonth(next.year, next.month, true);
+  });
+
+  if (todayBtn) {
+    todayBtn.addEventListener("click", () => jumpToMonth(todayY, todayM, true));
+  }
+
+  // 初始化
+  rangeStartYM = addMonthYM(focusedYear, focusedMonth, -2);
+  rangeEndYM = addMonthYM(focusedYear, focusedMonth, 2);
+  renderContinuousGrid();
+  updateMonthEmphasis();
+  scrollToMonth(focusedYear, focusedMonth, "auto");
+})();
+</script>
+{% endblock %}

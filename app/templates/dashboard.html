@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack">
+  <!-- 首次进入引导一键导入基础模板（仅年假、病假、事假） -->
+  {% if show_onboarding %}
+  <section class="card" style="border-color: var(--ink);">
+    <div style="font-size: 15px; font-weight: 600;">欢迎使用 GoVacation</div>
+    <p style="margin: 6px 0 12px; font-size: 13px; color: var(--ink-secondary);">
+      可一键导入常用基础模板（<strong>年假、病假、事假</strong>），其中病假与事假默认不限天数和次数，导入后可随时修改或增删其他假期类型。
+    </p>
+    <div class="row-wrap">
+      <form method="post" action="/onboarding/import" style="margin: 0;">
+        <button type="submit" class="btn btn-primary btn-sm">一键导入基础模板</button>
+      </form>
+      <form method="post" action="/onboarding/dismiss" style="margin: 0;">
+        <button type="submit" class="btn btn-sm">暂不导入，自行设置</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- 顶部提醒条（超累计上限 / 延期临期 / 补休将清除 / 近期休假） -->
+  {% if alerts %}
+  <div class="stack" style="gap: 8px;">
+    {% for a in alerts %}
+    <a href="{{ a.href }}" class="banner {% if a.level == 'danger' %}banner-danger{% elif a.level == 'warning' %}banner-warn{% else %}banner-info{% endif %}">
+      <span>{{ a.text }}</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0; margin-top: 2px;">
+        <polyline points="9 18 15 12 9 6"></polyline>
+      </svg>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- 筛选胶囊 -->
+  <div class="pills">
+    <a href="/?filter=active" class="pill {% if filter_mode == 'active' %}active{% endif %}">当前有效</a>
+    {% for y in years %}
+    <a href="/?filter={{ y }}" class="pill {% if filter_mode == y|string %}active{% endif %}">{{ y }}年</a>
+    {% endfor %}
+    <a href="/?filter=expired" class="pill {% if filter_mode == 'expired' %}active{% endif %}">已过期</a>
+    <a href="/?filter=all" class="pill {% if filter_mode == 'all' %}active{% endif %}">全部</a>
+  </div>
+
+  <!-- 1. 固定周期假期卡片 -->
+  {% if fixed_cards %}
+  <div class="section-title">固定周期假期</div>
+  {% for item in fixed_cards %}
+  {% set t = item.type %}
+  {% set s = item.stats %}
+  <div class="card card-link">
+    <div class="row-between">
+      <a href="/quotas/{{ s.quota_id }}" class="row-wrap" style="gap: 7px; flex: 1; min-width: 0;">
+        <span class="color-dot" style="background: {{ t.color }};"></span>
+        <span style="font-weight: 600; font-size: 15px;">{{ t.name }}</span>
+        <span class="tag">{{ s.period_label }}</span>
+        {% if s.phase == 'extended' %}
+        <span class="tag tag-warn">延期中</span>
+        {% elif s.phase == 'expired' %}
+        <span class="tag">已过期</span>
+        {% endif %}
+      </a>
+      {% if s.phase != 'expired' %}
+      <a href="/records/new?quota_id={{ s.quota_id }}" class="btn btn-xs">记假</a>
+      {% endif %}
+    </div>
+
+    <a href="/quotas/{{ s.quota_id }}" style="display:block;">
+      <div class="quota-metric-row">
+        <div>
+          {% if s.total_days is not none %}
+          <span style="font-size: 12px; color: var(--ink-muted); margin-right: 4px;">剩余</span>
+          <span class="quota-big tnum">{{ s.available_days|fmt_days }}</span>
+          <span class="quota-unit">天</span>
+          {% else %}
+          <span style="font-size: 12px; color: var(--ink-muted); margin-right: 4px;">已用</span>
+          <span class="quota-big tnum">{{ s.used_total|fmt_days }}</span>
+          <span class="quota-unit">天</span>
+          {% endif %}
+        </div>
+        <div class="quota-sub tnum">
+          {% if s.max_splits is not none %}
+          剩余 <strong>{{ s.splits_remaining }}</strong> / {{ s.max_splits }} 次
+          {% else %}
+          已休 {{ s.splits_used }} 次（不限次）
+          {% endif %}
+        </div>
+      </div>
+
+      {% if s.total_days is not none %}
+      <div class="progress-track">
+        <div class="progress-taken" style="width: {{ s.taken_pct }}%; background: {{ t.color }};"></div>
+        <div class="progress-planned" style="width: {{ s.planned_pct }}%; background: {{ t.color }};"></div>
+      </div>
+      {% endif %}
+
+      <div class="quota-foot tnum">
+        {% if s.total_days is not none %}
+        <span>总额 {{ s.total_days|fmt_days }} 天</span>
+        {% endif %}
+        <span>已休 {{ s.taken_days|fmt_days }} 天</span>
+        {% if s.planned_days > 0 %}
+        <span>计划 {{ s.planned_days|fmt_days }} 天</span>
+        {% endif %}
+        {% if s.phase == 'extended' %}
+          <span>延期至 {{ s.extend_to }}</span>
+          {% if s.forfeited_by_extension > 0 %}
+          <span style="color: var(--warn);">延期上限 {{ s.extended_cap|fmt_days }} 天（已缩减 {{ s.forfeited_by_extension|fmt_days }} 天）</span>
+          {% endif %}
+        {% elif s.valid_to %}
+          <span>有效期至 {{ s.valid_to }}{% if s.extend_to %}（可延至 {{ s.extend_to }}）{% endif %}</span>
+        {% endif %}
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  <!-- 2. 补休 / 调休池卡片 -->
+  {% if accrual_cards %}
+  <div class="section-title">灵活补休 / 调休</div>
+  {% for item in accrual_cards %}
+  {% set t = item.type %}
+  {% set s = item.stats %}
+  <div class="card" {% if s.over_cap %}style="border-color: var(--danger-border);"{% endif %}>
+    <div class="row-between">
+      <a href="/accrual/{{ t.id }}" class="row-wrap" style="gap: 7px; flex: 1;">
+        <span class="color-dot" style="background: {{ t.color }};"></span>
+        <span style="font-weight: 600; font-size: 15px;">{{ t.name }}</span>
+        {% if s.over_cap %}
+        <span class="tag tag-danger">超上限 {{ s.over_cap_excess|fmt_days }} 天</span>
+        {% endif %}
+      </a>
+      <div class="row-wrap" style="gap: 6px;">
+        <button type="button" class="btn btn-xs" data-open-modal="modal-add-accrual-{{ t.id }}">+ 加补休</button>
+        <a href="/records/new?type_id={{ t.id }}" class="btn btn-xs">记假</a>
+      </div>
+    </div>
+
+    <a href="/accrual/{{ t.id }}" style="display: block;">
+      <div class="quota-metric-row">
+        <div>
+          <span style="font-size: 12px; color: var(--ink-muted); margin-right: 4px;">可用</span>
+          <span class="quota-big tnum">{{ s.available_days|fmt_days }}</span>
+          <span class="quota-unit">天</span>
+        </div>
+        <div class="quota-sub tnum">
+          {% if s.max_balance_warning is not none %}
+          累计上限 {{ s.max_balance_warning|fmt_days }} 天
+          {% elif t.default_valid_months %}
+          按批 {{ t.default_valid_months }} 个月有效
+          {% else %}
+          长期有效
+          {% endif %}
+        </div>
+      </div>
+      <div class="quota-foot tnum">
+        <span>已休 {{ s.taken_days|fmt_days }} 天</span>
+        {% if s.planned_days > 0 %}
+        <span>计划 {{ s.planned_days|fmt_days }} 天</span>
+        {% endif %}
+        {% if s.nearest_expiry_batch %}
+        <span style="color: var(--warn);">最近 {{ s.nearest_expiry_batch.available_days|fmt_days }} 天将于 {{ s.nearest_expiry_batch.valid_to }} 过期</span>
+        {% endif %}
+        {% if s.over_cap %}
+        <span style="color: var(--danger);">请尽快安排休假，保持在 {{ s.max_balance_warning|fmt_days }} 天内</span>
+        {% endif %}
+      </div>
+    </a>
+  </div>
+
+  <!-- 快捷 +加补休 弹窗（提示文字：获得日） -->
+  <div id="modal-add-accrual-{{ t.id }}" class="modal-backdrop">
+    <div class="modal-box">
+      <h3 class="modal-title">新增 {{ t.name }}</h3>
+      <form method="post" action="/accrual/{{ t.id }}/add" class="stack">
+        <input type="hidden" name="next_url" value="/">
+        <div class="form-grid">
+          <div class="field">
+            <label>获得天数</label>
+            <input name="total_days" type="number" step="{{ t.min_unit }}" min="{{ t.min_unit }}" placeholder="如 1 或 0.5" required>
+          </div>
+          <div class="field">
+            <label>获得日</label>
+            <input name="valid_from" type="date" value="{{ today }}" required
+                   data-accrual-earned
+                   data-default-months="{{ t.default_valid_months or '' }}"
+                   data-expiry-target="exp-dash-{{ t.id }}">
+          </div>
+        </div>
+        <div class="field">
+          <label>到期清除日（留空表示永不过期）</label>
+          <input id="exp-dash-{{ t.id }}" name="valid_to" type="date" value="">
+          {% if t.default_valid_months %}
+          <span class="field-hint">修改获得日将自动按 {{ t.default_valid_months }} 个月推算到期日，也可手动微调</span>
+          {% endif %}
+        </div>
+        <div class="field">
+          <label>备注（选填）</label>
+          <input name="note" type="text" placeholder="如：国庆值班、周末发布">
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-sm" data-close-modal>取消</button>
+          <button type="submit" class="btn btn-primary btn-sm">确认添加</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  <!-- 3. 无限制假期（病假、事假等） -->
+  {% if unlimited_cards %}
+  <div class="section-title">随请随记（无额度限制）</div>
+  {% for item in unlimited_cards %}
+  {% set t = item.type %}
+  {% set s = item.stats %}
+  <div class="card card-tight">
+    <div class="row-between">
+      <div class="row-wrap" style="gap: 7px;">
+        <span class="color-dot" style="background: {{ t.color }};"></span>
+        <span style="font-weight: 600;">{{ t.name }}</span>
+        <span style="font-size: 12px; color: var(--ink-muted);" class="tnum">
+          {{ s.year }}年累计 {{ s.total_days|fmt_days }} 天 · {{ s.record_count }} 次
+        </span>
+      </div>
+      <a href="/records/new?type_id={{ t.id }}" class="btn btn-xs">记假</a>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if not fixed_cards and not accrual_cards and not unlimited_cards and not show_onboarding %}
+  <div class="card empty-state">
+    当前筛选条件下暂无假期额度。
+    <div style="margin-top: 12px;">
+      <a href="/settings/types" class="btn btn-sm">去管理假期类型与规则</a>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // 初始化首页补休弹窗的默认到期日
+  document.querySelectorAll("[data-accrual-earned]").forEach(function (el) {
+    if (el.getAttribute("data-default-months")) {
+      el.dispatchEvent(new Event("change"));
+    }
+  });
+</script>
+{% endblock %}

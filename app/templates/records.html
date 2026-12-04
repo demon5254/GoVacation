@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack">
+  <!-- 筛选条 -->
+  <form method="get" action="/records" class="card card-tight">
+    <div class="form-grid" style="grid-template-columns: 1fr 1fr 1fr;">
+      <div class="field">
+        <label>年份</label>
+        <select name="year" onchange="this.form.submit()">
+          <option value="">全部</option>
+          {% for y in years %}
+          <option value="{{ y }}" {% if filter_year == y|string %}selected{% endif %}>{{ y }}年</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>假期类型</label>
+        <select name="type_id" onchange="this.form.submit()">
+          <option value="">全部</option>
+          {% for t in types %}
+          <option value="{{ t.id }}" {% if filter_type_id == t.id|string %}selected{% endif %}>{{ t.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>状态</label>
+        <select name="status" onchange="this.form.submit()">
+          <option value="all" {% if filter_status == 'all' %}selected{% endif %}>全部</option>
+          <option value="planned" {% if filter_status == 'planned' %}selected{% endif %}>计划中</option>
+          <option value="ongoing" {% if filter_status == 'ongoing' %}selected{% endif %}>休假中</option>
+          <option value="taken" {% if filter_status == 'taken' %}selected{% endif %}>已休</option>
+          <option value="cancelled" {% if filter_status == 'cancelled' %}selected{% endif %}>已取消</option>
+        </select>
+      </div>
+    </div>
+  </form>
+
+  <!-- 记录列表 -->
+  {% if records %}
+  {% for r in records %}
+  <div class="card card-tight record-card" {% if r.status == 'cancelled' %}style="opacity: 0.65;"{% endif %}>
+    <div class="record-stripe" style="background: {{ r.type_color }};"></div>
+    <div class="row-between">
+      <div class="row-wrap" style="gap: 6px;">
+        <span style="font-weight: 600;">{{ r.type_name }}</span>
+        {% if r.period_label %}
+        <span class="tag">{{ r.period_label }}</span>
+        {% endif %}
+      </div>
+      <span class="tag {% if r.display_status == 'planned' %}tag-info{% elif r.display_status == 'ongoing' %}tag-ok{% elif r.display_status == 'cancelled' %}tag-danger{% endif %}">
+        {{ r.display_status|status_label }}
+      </span>
+    </div>
+
+    <div class="row-between" style="margin-top: 6px;">
+      <span class="tnum" style="font-size: 13px; color: var(--ink-secondary);">
+        {{ r.start_date }}{% if r.end_date != r.start_date %} 至 {{ r.end_date }}{% endif %}
+      </span>
+      <strong class="tnum" style="font-size: 14px;">{{ r.days_used|fmt_days }} 天</strong>
+    </div>
+
+    <div class="quota-foot tnum" style="margin-top: 4px;">
+      {% if r.excluded_count > 0 %}
+      <span>区间内剔除 {{ r.excluded_count }} 天</span>
+      {% endif %}
+      {% if r.quota_mode == 'fixed' %}
+      <span>{{ "占 1 次拆分" if r.counts_split else "不计拆分次数" }}</span>
+      {% endif %}
+      {% if r.remark %}
+      <span>{{ r.remark }}</span>
+      {% endif %}
+    </div>
+
+    <details style="margin-top: 8px;">
+      <summary>查看具体休假日期明细（{{ r.days|length }} 天）</summary>
+      <div class="row-wrap" style="margin-top: 8px; gap: 5px;">
+        {% for d in r.days %}
+        <span class="tag tnum">
+          {{ d.leave_date }}{% if d.period == 'AM' %} 上午{% elif d.period == 'PM' %} 下午{% endif %}
+        </span>
+        {% endfor %}
+      </div>
+    </details>
+
+    <div class="row-wrap" style="margin-top: 10px;">
+      {% if r.status == 'active' %}
+      <a href="/records/{{ r.id }}/edit" class="btn btn-xs">编辑</a>
+      <form method="post" action="/records/{{ r.id }}/cancel" style="margin:0;" onsubmit="return confirm('确认取消本次休假？已占用的天数和拆分次数将自动释放。');">
+        <button type="submit" class="btn btn-xs btn-danger">取消休假</button>
+      </form>
+      {% else %}
+      <form method="post" action="/records/{{ r.id }}/delete" style="margin:0;" onsubmit="return confirm('确认彻底删除该条已取消记录？');">
+        <button type="submit" class="btn btn-xs btn-danger">彻底删除</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="card empty-state">
+    当前条件下暂无休假记录。
+    <div style="margin-top: 12px;">
+      <a href="/" class="btn btn-primary btn-sm">返回主页选择假期</a>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
