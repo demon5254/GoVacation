@@ -167,6 +167,9 @@ def test_admin_and_normal_user_end_to_end_flows(client: TestClient):
         "/settings/account",
         "/api/calendar-picker-data?year=2026&month=12",
         "/settings/export/csv",
+        "/favicon.ico",
+        "/static/img/favicon-32x32.png",
+        "/static/img/apple-touch-icon.png",
     ):
         r = client.get(path)
         assert r.status_code == 200, f"Path {path} returned {r.status_code}"
