@@ -43,14 +43,30 @@
   </section>
 
   <section class="card">
-    <div style="font-size: 15px; font-weight: 600; margin-bottom: 6px;">数据导出与备份</div>
+    <div style="font-size: 15px; font-weight: 600; margin-bottom: 6px;">数据导出与恢复</div>
     <p style="margin: 0 0 12px; font-size: 12px; color: var(--ink-muted);">
-      支持导出个人休假明细 CSV 表格，或下载完整的 SQLite 数据库快照文件到本地留存。
+      可导出个人休假明细 CSV 表格，或下载/导入个人 SQLite 数据库快照（仅含您本人的假期数据，安全隔离其他用户）。
     </p>
     <div class="row-wrap">
       <a href="/settings/export/csv" class="btn btn-sm">导出 CSV 明细表</a>
       <a href="/settings/export/db" class="btn btn-sm">下载 SQLite 数据库快照</a>
     </div>
+
+    <div class="divider"></div>
+
+    <div style="font-size: 13px; font-weight: 600; margin-bottom: 6px;">从 SQLite 快照导入恢复</div>
+    <p style="margin: 0 0 10px; font-size: 12px; color: var(--ink-muted);">
+      上传此前导出的 <code>.db</code> 快照文件，仅覆盖恢复您当前账户的假期类型、额度、休假记录与自定义节假日（导入前会自动留存一份备份）。
+    </p>
+    <form id="import-db-form" method="post" action="/settings/import/db" enctype="multipart/form-data" class="stack" style="gap: 10px;">
+      <div class="field">
+        <input id="import-db-file" name="db_file" type="file" accept=".db,.sqlite,.sqlite3" required
+               style="padding: 6px 8px; border: 1px dashed var(--border-strong); border-radius: 8px; background: #fafafa; font-size: 12px;">
+      </div>
+      <div>
+        <button id="btn-open-import-confirm" type="button" class="btn btn-sm btn-danger">导入快照恢复</button>
+      </div>
+    </form>
   </section>
 </div>
 
@@ -67,11 +83,27 @@
     </div>
   </div>
 </div>
+
+<!-- 导入 SQLite 快照二次确认弹窗 -->
+<div id="modal-confirm-db-import" class="modal-backdrop">
+  <div class="modal-box">
+    <h3 class="modal-title">确认导入数据库快照</h3>
+    <div class="modal-body">
+      即将使用文件 <strong id="import-filename-preview"></strong> 恢复数据。<br>
+      此操作会<strong>覆盖当前账户下的全部假期类型、每期额度与休假记录</strong>（不影响其他用户和当前登录状态，且系统会自动先备份现有数据）。确定继续吗？
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" data-close-modal>取消</button>
+      <button id="btn-confirm-import-submit" type="button" class="btn btn-danger btn-sm">确认导入恢复</button>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
 <script>
 (function () {
+  // 1. 更新密码二次确认
   const form = document.getElementById("change-password-form");
   const openBtn = document.getElementById("btn-open-pwd-confirm");
   const confirmBtn = document.getElementById("btn-confirm-pwd-submit");
@@ -102,9 +134,7 @@
     if (modal) modal.classList.add("open");
   }
 
-  if (openBtn) {
-    openBtn.addEventListener("click", requestConfirm);
-  }
+  if (openBtn) openBtn.addEventListener("click", requestConfirm);
   if (form) {
     form.addEventListener("submit", function (e) {
       if (form.dataset.confirmed === "1") return;
@@ -117,6 +147,32 @@
       if (modal) modal.classList.remove("open");
       form.dataset.confirmed = "1";
       form.submit();
+    });
+  }
+
+  // 2. 导入 SQLite 快照二次确认
+  const importForm = document.getElementById("import-db-form");
+  const importFile = document.getElementById("import-db-file");
+  const openImportBtn = document.getElementById("btn-open-import-confirm");
+  const confirmImportBtn = document.getElementById("btn-confirm-import-submit");
+  const importModal = document.getElementById("modal-confirm-db-import");
+  const filePreviewEl = document.getElementById("import-filename-preview");
+
+  if (openImportBtn && importForm && importFile) {
+    openImportBtn.addEventListener("click", function () {
+      if (!importForm.reportValidity()) return;
+      const f = importFile.files && importFile.files[0];
+      if (!f) return;
+      if (filePreviewEl) filePreviewEl.textContent = f.name;
+      if (importModal) importModal.classList.add("open");
+    });
+  }
+  if (confirmImportBtn && importForm) {
+    confirmImportBtn.addEventListener("click", function () {
+      if (importModal) importModal.classList.remove("open");
+      confirmImportBtn.disabled = true;
+      confirmImportBtn.textContent = "导入中...";
+      importForm.submit();
     });
   }
 })();

@@ -10,12 +10,17 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 
-from app.database import backup_sqlite
 from app.deps import get_db, require_user, templates
 from app.security import hash_password, verify_password
+from app.services.backup_service import (
+    MAX_IMPORT_BYTES,
+    BackupImportError,
+    export_user_sqlite,
+    import_user_sqlite,
+)
 from app.services.holidays import sync_year_holidays
 from app.services.leave_engine import (
     CYCLE_LABELS,
@@ -816,9 +821,54 @@ def settings_export_db(request: Request, conn: sqlite3.Connection = Depends(get_
     tmp_dir = Path(tempfile.gettempdir()) / "govacation_backups"
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = tmp_dir / f"govacation_{user['username']}_{stamp}.db"
-    backup_sqlite(dest)
+    export_user_sqlite(conn, user, dest)
     return FileResponse(
         path=str(dest),
         media_type="application/octet-stream",
-        filename=f"govacation_backup_{stamp}.db",
+        filename=f"govacation_{user['username']}_{stamp}.db",
     )
+
+
+@router.post("/import/db")
+async def settings_import_db(
+    request: Request,
+    db_file: UploadFile = File(...),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    user = require_user(request, conn)
+    if not db_file.filename:
+        return RedirectResponse(f"/settings/account?err={quote('请选择要导入的 SQLite (.db) 快照文件')}", status_code=303)
+
+    tmp_dir = Path(tempfile.gettempdir()) / "govacation_uploads"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    tmp_path = tmp_dir / f"import_{user['id']}_{stamp}.db"
+
+    try:
+        total = 0
+        with open(tmp_path, "wb") as out:
+            while True:
+                chunk = await db_file.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_IMPORT_BYTES:
+                    raise BackupImportError("备份文件超过 20 MB 上限，无法导入。")
+                out.write(chunk)
+
+        summary = import_user_sqlite(conn, user, tmp_path)
+    except BackupImportError as exc:
+        return RedirectResponse(f"/settings/account?err={quote(str(exc))}", status_code=303)
+    finally:
+        await db_file.close()
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+    msg = (
+        f"快照导入成功：已恢复 {summary['types']} 个假期类型、"
+        f"{summary['quotas']} 笔额度、{summary['records']} 条休假记录"
+    )
+    return RedirectResponse(f"/settings/account?msg={quote(msg)}", status_code=303)

@@ -3,14 +3,19 @@ from __future__ import annotations
 import math
 import re
 import sqlite3
+import tempfile
+from datetime import datetime
+from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from app.config import ADMIN_USERNAME, DEFAULT_USER_INITIAL_PASSWORD
+from app.database import backup_sqlite
 from app.deps import get_db, require_admin, templates
 from app.security import hash_password
+from app.services.backup_service import MAX_IMPORT_BYTES, BackupImportError, restore_full_sqlite
 from app.services.sysinfo import collect_server_metrics
 
 router = APIRouter(prefix="/admin")
@@ -195,3 +200,62 @@ def admin_delete_user(
 
     uname_val = target["username"]
     return RedirectResponse(f"/admin?page={page}&msg={quote(f'已删除账号 {uname_val} 及其全部数据')}", status_code=303)
+
+
+@router.get("/export/db")
+def admin_export_full_db(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    require_admin(request, conn)
+    tmp_dir = Path(tempfile.gettempdir()) / "govacation_backups"
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dest = tmp_dir / f"govacation_full_{stamp}.db"
+    backup_sqlite(dest)
+    return FileResponse(
+        path=str(dest),
+        media_type="application/octet-stream",
+        filename=f"govacation_full_{stamp}.db",
+    )
+
+
+@router.post("/import/db")
+async def admin_import_full_db(
+    request: Request,
+    db_file: UploadFile = File(...),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    require_admin(request, conn)
+    if not db_file.filename:
+        return RedirectResponse(f"/admin?err={quote('请选择要恢复的整库 SQLite (.db) 文件')}", status_code=303)
+
+    tmp_dir = Path(tempfile.gettempdir()) / "govacation_uploads"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    tmp_path = tmp_dir / f"admin_restore_{stamp}.db"
+
+    try:
+        total = 0
+        with open(tmp_path, "wb") as out:
+            while True:
+                chunk = await db_file.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_IMPORT_BYTES:
+                    raise BackupImportError("备份文件超过 20 MB 上限，无法恢复。")
+                out.write(chunk)
+        # 先提交/释放当前只读事务再做整库覆盖
+        conn.commit()
+        restore_full_sqlite(tmp_path)
+    except BackupImportError as exc:
+        return RedirectResponse(f"/admin?err={quote(str(exc))}", status_code=303)
+    finally:
+        await db_file.close()
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+    return RedirectResponse(
+        f"/admin?msg={quote('整库快照恢复成功（已自动留存恢复前备份），如会话变更请重新登录')}",
+        status_code=303,
+    )

@@ -478,3 +478,111 @@ def test_cycle_auto_renew_and_other_leave_flow(client: TestClient):
     assert "custom-name-input" in edit_page.text
     assert "婚假" in edit_page.text
 
+
+def test_user_and_admin_sqlite_export_and_import_isolation(client: TestClient, tmp_path: Path):
+    import sqlite3
+
+    # 管理员创建两个独立用户 alice 和 bob
+    client.post("/login", data={"username": "admin", "password": "demon5254"})
+    client.post("/admin/users", data={"username": "alice", "display_name": "爱丽丝"})
+    client.post("/admin/users", data={"username": "bob", "display_name": "鲍勃"})
+    client.post("/logout")
+
+    # bob 先录入自己的专属假期，用来验证 alice 导入不会影响 bob
+    client.post("/login", data={"username": "bob", "password": "123456"})
+    client.post("/onboarding/import")
+    client.post(
+        "/settings/types",
+        data={
+            "name": "鲍勃专属假",
+            "color": "#059669",
+            "quota_mode": "unlimited",
+            "min_unit": "1.0",
+            "count_mode": "workday",
+        },
+    )
+    client.post("/logout")
+
+    # alice 登录、导入模板、登记一条「婚假」，然后下载个人 SQLite 快照
+    client.post("/login", data={"username": "alice", "password": "123456"})
+    client.post("/onboarding/import")
+    res_other = client.post(
+        "/records/other",
+        json={
+            "custom_name": "婚假",
+            "custom_color": "#DC2626",
+            "days": [{"date": "2026-12-18", "period": "FULL"}],
+            "remark": "备份前记录",
+        },
+    )
+    assert res_other.status_code == 200 and res_other.json()["ok"] is True
+
+    export_resp = client.get("/settings/export/db")
+    assert export_resp.status_code == 200
+    snap_bytes = export_resp.content
+    assert snap_bytes.startswith(b"SQLite format 3\x00")
+
+    # 校验普通用户导出的快照完全隔离了 bob 和 admin
+    snap_file = tmp_path / "alice_snap.db"
+    snap_file.write_bytes(snap_bytes)
+    sconn = sqlite3.connect(str(snap_file))
+    usernames_in_snap = {r[0] for r in sconn.execute("SELECT username FROM users").fetchall()}
+    pwd_hashes = {r[0] for r in sconn.execute("SELECT password_hash FROM users").fetchall()}
+    sconn.close()
+    assert usernames_in_snap == {"alice"}
+    assert pwd_hashes == {"REDACTED"}
+
+    # alice 在快照后又新增了一个假期类型「临时新增假」
+    client.post(
+        "/settings/types",
+        data={
+            "name": "临时新增假",
+            "color": "#2563EB",
+            "quota_mode": "unlimited",
+            "min_unit": "1.0",
+            "count_mode": "workday",
+        },
+    )
+    assert "临时新增假" in client.get("/settings/types").text
+
+    # 上传非法文件应被拦截且不破坏现有数据
+    bad_resp = client.post(
+        "/settings/import/db",
+        files={"db_file": ("bad.db", b"not a sqlite file", "application/octet-stream")},
+        follow_redirects=True,
+    )
+    assert bad_resp.status_code == 200
+    assert "文件格式无效" in bad_resp.text
+    assert "临时新增假" in client.get("/settings/types").text
+
+    # alice 导入此前快照 -> 应恢复到快照时刻（「婚假」仍在，「临时新增假」消失），且保持登录
+    imp_resp = client.post(
+        "/settings/import/db",
+        files={"db_file": ("alice_snap.db", snap_bytes, "application/octet-stream")},
+        follow_redirects=True,
+    )
+    assert imp_resp.status_code == 200
+    assert "快照导入成功" in imp_resp.text
+    assert "临时新增假" not in client.get("/settings/types").text
+    assert "婚假" in client.get("/records").text
+    client.post("/logout")
+
+    # 校验 bob 的数据丝毫未受 alice 导入影响
+    client.post("/login", data={"username": "bob", "password": "123456"})
+    assert "鲍勃专属假" in client.get("/settings/types").text
+    client.post("/logout")
+
+    # 管理员整库导出与整库恢复校验
+    client.post("/login", data={"username": "admin", "password": "demon5254"})
+    full_exp = client.get("/admin/export/db")
+    assert full_exp.status_code == 200
+    assert full_exp.content.startswith(b"SQLite format 3\x00")
+    full_imp = client.post(
+        "/admin/import/db",
+        files={"db_file": ("full.db", full_exp.content, "application/octet-stream")},
+        follow_redirects=True,
+    )
+    assert full_imp.status_code == 200
+    assert "整库快照恢复成功" in full_imp.text
+
+
