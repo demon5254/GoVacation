@@ -20,6 +20,7 @@
       </div>
       <div class="row-wrap" style="gap: 6px; flex-shrink: 0;">
         <button type="button" class="btn btn-xs" data-open-modal="modal-edit-quota">修改本期</button>
+        <button type="button" class="btn btn-xs btn-danger" data-open-modal="modal-delete-quota">删除本期</button>
         {% if stats.phase != 'expired' %}
         <a href="/records/new?quota_id={{ quota.id }}" class="btn btn-primary btn-xs">使用该额度记假</a>
         {% endif %}
@@ -145,6 +146,26 @@
         <button type="button" class="btn btn-sm" data-close-modal>取消</button>
         <button type="submit" class="btn btn-primary btn-sm">保存修改</button>
       </div>
+    </form>
+  </div>
+</div>
+<!-- 删除本期二次确认弹窗 -->
+<div id="modal-delete-quota" class="modal-backdrop">
+  <div class="modal-box">
+    <h3 class="modal-title">确认删除本期额度</h3>
+    <div class="modal-body">
+      确定要删除 <strong>{{ quota.type_name }}（{{ quota.period_label }}）</strong> 吗？<br>
+      {% if records %}
+      <span style="color: var(--danger);">当前已关联 {{ records|length }} 条休假记录，需先取消并彻底删除关联记录后才能删除本期。</span>
+      {% else %}
+      删除后不可恢复（如以后需要，可在「每期额度管理」中重新添加；开启自动续期时下一新周期仍会正常自动生成）。
+      {% endif %}
+    </div>
+    <form method="post" action="/settings/quotas/{{ quota.id }}/delete" class="modal-actions">
+      <input type="hidden" name="next_url" value="/">
+      <input type="hidden" name="err_url" value="/quotas/{{ quota.id }}">
+      <button type="button" class="btn btn-sm" data-close-modal>取消</button>
+      <button type="submit" class="btn btn-danger btn-sm">确认删除</button>
     </form>
   </div>
 </div>

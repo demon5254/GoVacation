@@ -199,7 +199,9 @@ def test_admin_and_normal_user_end_to_end_flows(client: TestClient):
     assert q_detail.status_code == 200
     assert "返回" in q_detail.text
     assert "修改本期" in q_detail.text
+    assert "删除本期" in q_detail.text
     assert "modal-edit-quota" in q_detail.text
+    assert "modal-delete-quota" in q_detail.text
     assert "到期提前提醒天数" in q_detail.text
 
     t_page = client.get("/settings/types")
@@ -584,5 +586,29 @@ def test_user_and_admin_sqlite_export_and_import_isolation(client: TestClient, t
     )
     assert full_imp.status_code == 200
     assert "整库快照恢复成功" in full_imp.text
+    client.post("/logout")
+
+    # 删除本期额度测试：删除当前自动续期周期的额度后，返回首页不会立刻自动重建
+    client.post("/login", data={"username": "alice", "password": "123456"})
+    with database.db_session() as conn:
+        q_row = conn.execute(
+            "SELECT id, period_label FROM leave_quotas WHERE user_id = (SELECT id FROM users WHERE username = 'alice') LIMIT 1"
+        ).fetchone()
+        assert q_row is not None
+        alice_qid = q_row["id"]
+    res_del_q = client.post(
+        f"/settings/quotas/{alice_qid}/delete",
+        data={"next_url": "/", "err_url": f"/quotas/{alice_qid}"},
+        follow_redirects=True,
+    )
+    assert res_del_q.status_code == 200
+    assert "已删除该周期额度" in res_del_q.text
+    # 再次访问首页，不应立即自动重建已删除的当期额度
+    client.get("/")
+    with database.db_session() as conn:
+        cnt = conn.execute(
+            "SELECT COUNT(*) FROM leave_quotas WHERE user_id = (SELECT id FROM users WHERE username = 'alice')"
+        ).fetchone()[0]
+        assert cnt == 0
 
 

@@ -108,6 +108,9 @@ def ensure_auto_renew_quotas(
     for lt in types:
         ctype = lt["cycle_type"] if "cycle_type" in lt.keys() and lt["cycle_type"] else "year"
         label, v_from, v_to = compute_cycle_bounds(ref_date, ctype)
+        last_label = lt["last_auto_renew_label"] if "last_auto_renew_label" in lt.keys() else ""
+        if last_label == label:
+            continue
         exists = conn.execute(
             """
             SELECT 1 FROM leave_quotas
@@ -144,6 +147,10 @@ def ensure_auto_renew_quotas(
                 ext_to,
                 lt["default_extend_max_days"] if ext_to else None,
             ),
+        )
+        conn.execute(
+            "UPDATE leave_types SET last_auto_renew_label = ? WHERE id = ?",
+            (label, lt["id"]),
         )
         created += 1
     return created

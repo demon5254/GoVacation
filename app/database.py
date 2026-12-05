@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS leave_types (
     cycle_type              TEXT    NOT NULL DEFAULT 'year'
                             CHECK (cycle_type IN ('month', 'quarter', 'year')),
     auto_renew              INTEGER NOT NULL DEFAULT 0 CHECK (auto_renew IN (0, 1)),
+    last_auto_renew_label   TEXT    NOT NULL DEFAULT '',
     is_other_bucket         INTEGER NOT NULL DEFAULT 0 CHECK (is_other_bucket IN (0, 1)),
     sort_order              INTEGER NOT NULL DEFAULT 0,
     is_archived             INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
@@ -186,6 +187,8 @@ def init_db(db_path: Path | None = None) -> None:
             conn.execute("ALTER TABLE leave_types ADD COLUMN cycle_type TEXT NOT NULL DEFAULT 'year'")
         if "auto_renew" not in type_cols:
             conn.execute("ALTER TABLE leave_types ADD COLUMN auto_renew INTEGER NOT NULL DEFAULT 0")
+        if "last_auto_renew_label" not in type_cols:
+            conn.execute("ALTER TABLE leave_types ADD COLUMN last_auto_renew_label TEXT NOT NULL DEFAULT ''")
         if "is_other_bucket" not in type_cols:
             conn.execute("ALTER TABLE leave_types ADD COLUMN is_other_bucket INTEGER NOT NULL DEFAULT 0")
         rec_cols = {row["name"] for row in conn.execute("PRAGMA table_info(leave_records)").fetchall()}

@@ -490,19 +490,48 @@ def settings_update_quota(
 def settings_delete_quota(
     request: Request,
     quota_id: int,
+    next_url: str = Form("/settings/quotas"),
+    err_url: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ):
     user = require_user(request, conn)
+    ok_target = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/settings/quotas"
+    fail_target = err_url if err_url.startswith("/") and not err_url.startswith("//") else ok_target
+    ok_sep = "&" if "?" in ok_target else "?"
+    fail_sep = "&" if "?" in fail_target else "?"
+
+    quota = conn.execute(
+        "SELECT id, type_id, period_label FROM leave_quotas WHERE id = ? AND user_id = ?",
+        (quota_id, user["id"]),
+    ).fetchone()
+    if quota is None:
+        return RedirectResponse(f"{fail_target}{fail_sep}err={quote('该周期额度不存在')}", status_code=303)
+
     used_cnt = conn.execute(
         "SELECT COUNT(*) FROM leave_records WHERE quota_id = ? AND user_id = ?",
         (quota_id, user["id"]),
     ).fetchone()[0]
     if used_cnt > 0:
         return RedirectResponse(
-            f"/settings/quotas?err={quote('该额度已关联休假记录，不能直接删除')}", status_code=303
+            f"{fail_target}{fail_sep}err={quote('该周期已关联休假记录，请先取消并彻底删除关联记录后再删除本期')}",
+            status_code=303,
         )
+
     conn.execute("DELETE FROM leave_quotas WHERE id = ? AND user_id = ?", (quota_id, user["id"]))
-    return RedirectResponse(f"/settings/quotas?msg={quote('已删除该周期额度')}", status_code=303)
+    # 若删除的是当前自动续期周期，记录该周期标签避免返回首页时立刻被自动重建（下一周期仍会正常自动生成）
+    lt = conn.execute(
+        "SELECT id, cycle_type, auto_renew FROM leave_types WHERE id = ? AND user_id = ?",
+        (quota["type_id"], user["id"]),
+    ).fetchone()
+    if lt is not None and lt["auto_renew"] == 1:
+        cur_label, _, _ = compute_cycle_bounds(date.today(), lt["cycle_type"] or "year")
+        if quota["period_label"] == cur_label:
+            conn.execute(
+                "UPDATE leave_types SET last_auto_renew_label = ? WHERE id = ?",
+                (cur_label, lt["id"]),
+            )
+
+    return RedirectResponse(f"{ok_target}{ok_sep}msg={quote('已删除该周期额度')}", status_code=303)
 
 
 @router.post("/quotas/generate-year")
