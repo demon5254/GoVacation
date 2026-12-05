@@ -347,3 +347,122 @@ def test_admin_pagination_reset_and_delete_user_with_data(client: TestClient):
     with database.db_session() as conn:
         assert conn.execute("SELECT 1 FROM users WHERE id = ?", (u1_id,)).fetchone() is None
         assert conn.execute("SELECT 1 FROM leave_types WHERE user_id = ?", (u1_id,)).fetchone() is None
+
+
+def test_cycle_auto_renew_and_other_leave_flow(client: TestClient):
+    from app.services.leave_engine import ensure_auto_renew_quotas
+
+    # 创建并登录测试用户
+    client.post("/login", data={"username": "admin", "password": "demon5254"})
+    client.post("/admin/users", data={"username": "cyc_user", "display_name": "周期用户"})
+    client.post("/logout")
+    client.post("/login", data={"username": "cyc_user", "password": "123456"})
+    client.post("/onboarding/import")
+
+    # 1. 创建按月自动续期、按季自动续期、以及关闭自动续期的固定假
+    client.post(
+        "/settings/types",
+        data={
+            "name": "月度育儿假",
+            "color": "#059669",
+            "quota_mode": "fixed",
+            "cycle_type": "month",
+            "auto_renew": "1",
+            "min_unit": "0.5",
+            "count_mode": "workday",
+            "default_days": "1",
+            "create_current_quota": "1",
+        },
+    )
+    client.post(
+        "/settings/types",
+        data={
+            "name": "季度福利假",
+            "color": "#4F46E5",
+            "quota_mode": "fixed",
+            "cycle_type": "quarter",
+            "auto_renew": "1",
+            "min_unit": "1.0",
+            "count_mode": "workday",
+            "default_days": "2",
+        },
+    )
+    client.post(
+        "/settings/types",
+        data={
+            "name": "手动周期假",
+            "color": "#64748B",
+            "quota_mode": "fixed",
+            "cycle_type": "month",
+            "auto_renew": "",
+            "min_unit": "1.0",
+            "count_mode": "workday",
+            "default_days": "1",
+        },
+    )
+
+    with database.db_session() as conn:
+        uid = conn.execute("SELECT id FROM users WHERE username = 'cyc_user'").fetchone()["id"]
+        # 模拟跨月/跨季/跨年到达 2027-01-05，自动生成新周期额度
+        created1 = ensure_auto_renew_quotas(conn, uid, today_iso="2027-01-05")
+        assert created1 == 3  # 年假(2027年度)、月度育儿假(2027年01月)、季度福利假(2027年Q1)
+        # 幂等校验：再次调用不重复生成
+        created2 = ensure_auto_renew_quotas(conn, uid, today_iso="2027-01-15")
+        assert created2 == 0
+
+        labels = {
+            r["period_label"]
+            for r in conn.execute("SELECT period_label FROM leave_quotas WHERE user_id = ?", (uid,)).fetchall()
+        }
+        assert "2027年度" in labels
+        assert "2027年01月" in labels
+        assert "2027年Q1" in labels
+        # 关闭自动续期的类型不会被自动生成
+        manual_tid = conn.execute(
+            "SELECT id FROM leave_types WHERE user_id = ? AND name = '手动周期假'", (uid,)
+        ).fetchone()["id"]
+        assert conn.execute("SELECT COUNT(*) FROM leave_quotas WHERE type_id = ?", (manual_tid,)).fetchone()[0] == 0
+
+    # 2. 首页“随请随记”显示「其他假」卡片并支持一键登记婚假（自定义名称与颜色、不计拆分）
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "其他假" in home.text
+    assert "modal-other-leave" in home.text
+
+    res_other = client.post(
+        "/records/other",
+        json={
+            "custom_name": "婚假",
+            "custom_color": "#DC2626",
+            "days": [
+                {"date": "2026-12-21", "period": "FULL"},
+                {"date": "2026-12-22", "period": "FULL"},
+                {"date": "2026-12-23", "period": "FULL"},
+            ],
+            "remark": "领证",
+        },
+    )
+    assert res_other.status_code == 200
+    assert res_other.json()["ok"] is True
+    other_rec_id = res_other.json()["record_id"]
+
+    # 在休假记录、日历视图、CSV 中均按自定义名称「婚假」和颜色「#DC2626」展示，且不污染假期类型设置页
+    recs_page = client.get("/records")
+    assert "婚假" in recs_page.text
+    assert "#DC2626" in recs_page.text
+
+    cal_json = client.get("/api/calendar-view-data?year=2026&month=12").json()
+    assert cal_json["by_date"]["2026-12-21"][0]["type_name"] == "婚假"
+    assert cal_json["by_date"]["2026-12-21"][0]["type_color"] == "#DC2626"
+
+    types_page = client.get("/settings/types")
+    assert "__其他假__" not in types_page.text
+
+    csv_resp = client.get("/settings/export/csv")
+    assert "婚假" in csv_resp.text
+
+    edit_page = client.get(f"/records/{other_rec_id}/edit")
+    assert edit_page.status_code == 200
+    assert "custom-name-input" in edit_page.text
+    assert "婚假" in edit_page.text
+

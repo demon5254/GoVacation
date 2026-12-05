@@ -17,7 +17,9 @@ from app.services.leave_engine import (
     LeaveValidationError,
     compute_accrual_type_stats,
     compute_fixed_quota_stats,
+    ensure_auto_renew_quotas,
     fmt_days,
+    get_or_create_other_bucket_type,
     recalculate_accrual_allocations,
     record_display_status,
     validate_and_save_record,
@@ -34,10 +36,11 @@ def _build_record_options(
 ) -> List[Dict[str, Any]]:
     """构建记一笔页面可选的「假期/额度」清单（固定假按有效额度列出，补休与无限制假按类型列出）。"""
     today = date.today().isoformat()
+    ensure_auto_renew_quotas(conn, user_id, today)
     types = conn.execute(
         """
         SELECT * FROM leave_types
-        WHERE user_id = ? AND (is_archived = 0 OR id = ?)
+        WHERE user_id = ? AND ((is_archived = 0 AND is_other_bucket = 0) OR id = ?)
         ORDER BY sort_order ASC, id ASC
         """,
         (user_id, editing_type_id or -1),
@@ -155,9 +158,10 @@ def records_list_page(
     rows = conn.execute(
         f"""
         SELECT r.*,
-               t.name AS type_name,
-               t.color AS type_color,
+               COALESCE(NULLIF(r.custom_name, ''), t.name) AS type_name,
+               COALESCE(NULLIF(r.custom_color, ''), t.color) AS type_color,
                t.quota_mode,
+               t.is_other_bucket,
                q.period_label
         FROM leave_records r
         JOIN leave_types t ON t.id = r.type_id
@@ -186,7 +190,12 @@ def records_list_page(
         records.append(item)
 
     types = conn.execute(
-        "SELECT id, name FROM leave_types WHERE user_id = ? ORDER BY sort_order ASC, id ASC",
+        """
+        SELECT id, CASE WHEN is_other_bucket = 1 THEN '其他假' ELSE name END AS name
+        FROM leave_types
+        WHERE user_id = ?
+        ORDER BY is_other_bucket ASC, sort_order ASC, id ASC
+        """,
         (user["id"],),
     ).fetchall()
     year_rows = conn.execute(
@@ -257,6 +266,7 @@ def record_new_page(
             "page_title": "休假登记",
             "active_nav": "records",
             "is_edit": False,
+            "is_other_record": False,
             "record": None,
             "options": options,
             "options_json": json.dumps(options, ensure_ascii=False),
@@ -277,12 +287,18 @@ def record_edit_page(
 ):
     user = require_user(request, conn)
     rec = conn.execute(
-        "SELECT * FROM leave_records WHERE id = ? AND user_id = ?",
+        """
+        SELECT r.*, t.is_other_bucket
+        FROM leave_records r
+        JOIN leave_types t ON t.id = r.type_id
+        WHERE r.id = ? AND r.user_id = ?
+        """,
         (record_id, user["id"]),
     ).fetchone()
     if rec is None:
         return RedirectResponse(f"/records?err={quote('休假记录不存在')}", status_code=303)
 
+    is_other_record = bool(rec["is_other_bucket"] == 1 or rec["custom_name"])
     options = _build_record_options(
         conn, user["id"], editing_quota_id=rec["quota_id"], editing_type_id=rec["type_id"]
     )
@@ -302,6 +318,7 @@ def record_edit_page(
             "page_title": "编辑休假",
             "active_nav": "records",
             "is_edit": True,
+            "is_other_record": is_other_record,
             "record": dict(rec),
             "options": options,
             "options_json": json.dumps(options, ensure_ascii=False),
@@ -335,7 +352,7 @@ def calendar_picker_data_api(
 
     params: List[Any] = [user["id"], start_iso, end_iso]
     sql = """
-        SELECT d.leave_date, d.period, t.name AS type_name
+        SELECT d.leave_date, d.period, COALESCE(NULLIF(r.custom_name, ''), t.name) AS type_name
         FROM leave_record_days d
         JOIN leave_records r ON r.id = d.record_id
         JOIN leave_types t ON t.id = r.type_id
@@ -361,6 +378,53 @@ def calendar_picker_data_api(
             "first_weekday": date(year, month, 1).weekday(),  # 0=Mon..6=Sun
             "holidays": holidays,
             "occupied": occupied,
+        }
+    )
+
+
+@router.post("/records/other", response_class=JSONResponse)
+async def record_create_other_submit(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """随请随记「其他假」快捷录入（婚假、产假、丧假等一次性假期，不建复杂规则、不计拆分）。"""
+    user = require_user(request, conn)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "请求数据格式错误。"}, status_code=400)
+
+    clean_name = str(payload.get("custom_name", "")).strip()
+    if not clean_name:
+        return JSONResponse({"ok": False, "error": "请填写假期名称（如：婚假、产假）。"}, status_code=400)
+    if len(clean_name) > 32:
+        return JSONResponse({"ok": False, "error": "假期名称不能超过 32 个字符。"}, status_code=400)
+
+    clean_color = str(payload.get("custom_color", "#7C3AED")).strip() or "#7C3AED"
+    raw_days = payload.get("days") or []
+    selected_days = [(str(d.get("date", "")), str(d.get("period", "FULL"))) for d in raw_days]
+    remark = str(payload.get("remark", ""))
+
+    bucket = get_or_create_other_bucket_type(conn, user["id"])
+    try:
+        saved_id = validate_and_save_record(
+            conn,
+            user_id=user["id"],
+            type_id=int(bucket["id"]),
+            quota_id=None,
+            selected_days=selected_days,
+            counts_split=0,
+            remark=remark,
+            confirm_last_split=True,
+            editing_record_id=None,
+            custom_name=clean_name,
+            custom_color=clean_color,
+        )
+    except LeaveValidationError as err:
+        return JSONResponse({"ok": False, "error": str(err)}, status_code=400)
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "record_id": saved_id,
+            "redirect": f"/?msg={quote(f'已保存「{clean_name}」休假记录')}",
         }
     )
 
@@ -403,6 +467,8 @@ async def _handle_record_save(
     selected_days = [(str(d.get("date", "")), str(d.get("period", "FULL"))) for d in raw_days]
     counts_split = 1 if payload.get("counts_split", True) else 0
     remark = str(payload.get("remark", ""))
+    custom_name = str(payload.get("custom_name", "")).strip()
+    custom_color = str(payload.get("custom_color", "")).strip()
     confirm_last_split = bool(payload.get("confirm_last_split", False))
 
     try:
@@ -416,6 +482,8 @@ async def _handle_record_save(
             remark=remark,
             confirm_last_split=confirm_last_split,
             editing_record_id=editing_record_id,
+            custom_name=custom_name,
+            custom_color=custom_color,
         )
     except LastSplitConfirmNeeded as warn:
         return JSONResponse({"ok": False, "needs_confirm": True, "warning": warn.message})

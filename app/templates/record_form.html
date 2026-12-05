@@ -26,7 +26,28 @@
 
   <div id="form-error-box" class="banner banner-danger" style="display: none;"></div>
 
-  <!-- 1. 选择假期类型/额度 -->
+  <!-- 1. 选择假期类型/额度（或编辑其他假名称与标签色） -->
+  {% if is_other_record %}
+  <section class="card card-tight stack" style="gap: 10px;">
+    <input type="hidden" id="quota-select" value="{{ initial_key }}">
+    <div class="field">
+      <label for="custom-name-input">假期名称</label>
+      <input id="custom-name-input" type="text" maxlength="32" value="{{ record.custom_name if record else '' }}" placeholder="如：婚假、产假" required>
+    </div>
+    <div class="field">
+      <label>标签色</label>
+      <div class="color-swatches">
+        {% set cur_c = record.custom_color if record and record.custom_color else '#7C3AED' %}
+        {% for c in PRESET_COLORS %}
+        <label class="swatch-item" title="{{ c.name }}">
+          <input type="radio" name="custom_color" value="{{ c.hex }}" {% if cur_c == c.hex %}checked{% endif %}>
+          <span class="swatch-circle" style="background: {{ c.hex }};"></span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  {% else %}
   <section class="card card-tight">
     <div class="field">
       <label for="quota-select">选择假期</label>
@@ -40,6 +61,7 @@
       <span id="option-meta-hint" class="field-hint"></span>
     </div>
   </section>
+  {% endif %}
 
   <!-- 2. 内嵌交互日历选择器（支持点击月份直选、上下连续滑动跨月选日、1天与0.5天分块） -->
   <section class="card card-tight">
@@ -86,7 +108,7 @@
       <label for="remark-input">备注（选填）</label>
       <input id="remark-input" type="text" value="{{ record.remark if record else '' }}" placeholder="如：回老家探亲、体检、出行">
     </div>
-    <details>
+    <details id="advanced-split-box">
       <summary>高级选项</summary>
       <label style="display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink-secondary);">
         <input id="counts-split-input" type="checkbox" {% if not record or record.counts_split == 1 %}checked{% endif %}>
@@ -120,5 +142,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/calendar_picker.js?v=2"></script>
+<script src="/static/js/calendar_picker.js?v=3"></script>
 {% endblock %}

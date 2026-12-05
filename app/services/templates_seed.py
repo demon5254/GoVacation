@@ -21,6 +21,8 @@ def import_starter_templates(conn: sqlite3.Connection, user_id: int) -> int:
             "count_mode": "workday",
             "default_days": 5.0,
             "default_max_splits": None,
+            "cycle_type": "year",
+            "auto_renew": 1,
             "sort_order": 10,
             "description": "年度带薪年假，可在设置中调整天数、粒度、次数与跨年延期规则。",
             "create_year_quota": True,
@@ -33,6 +35,8 @@ def import_starter_templates(conn: sqlite3.Connection, user_id: int) -> int:
             "count_mode": "workday",
             "default_days": None,
             "default_max_splits": None,
+            "cycle_type": "year",
+            "auto_renew": 0,
             "sort_order": 80,
             "description": "默认不限天数与次数，随请随记；如有单位限制可在设置中补充。",
             "create_year_quota": False,
@@ -45,6 +49,8 @@ def import_starter_templates(conn: sqlite3.Connection, user_id: int) -> int:
             "count_mode": "workday",
             "default_days": None,
             "default_max_splits": None,
+            "cycle_type": "year",
+            "auto_renew": 0,
             "sort_order": 90,
             "description": "默认不限天数与次数，随请随记；如有单位限制可在设置中补充。",
             "create_year_quota": False,
@@ -63,9 +69,9 @@ def import_starter_templates(conn: sqlite3.Connection, user_id: int) -> int:
             """
             INSERT INTO leave_types (
                 user_id, name, color, quota_mode, min_unit, count_mode,
-                default_days, default_max_splits, sort_order, description
+                default_days, default_max_splits, cycle_type, auto_renew, sort_order, description
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -76,6 +82,8 @@ def import_starter_templates(conn: sqlite3.Connection, user_id: int) -> int:
                 item["count_mode"],
                 item["default_days"],
                 item["default_max_splits"],
+                item["cycle_type"],
+                item["auto_renew"],
                 item["sort_order"],
                 item["description"],
             ),

@@ -17,7 +17,14 @@ from app.database import backup_sqlite
 from app.deps import get_db, require_user, templates
 from app.security import hash_password, verify_password
 from app.services.holidays import sync_year_holidays
-from app.services.leave_engine import add_months, fmt_days, record_display_status, STATUS_LABELS
+from app.services.leave_engine import (
+    CYCLE_LABELS,
+    STATUS_LABELS,
+    add_months,
+    compute_cycle_bounds,
+    fmt_days,
+    record_display_status,
+)
 
 router = APIRouter(prefix="/settings")
 
@@ -63,7 +70,7 @@ def settings_types_page(request: Request, conn: sqlite3.Connection = Depends(get
                (SELECT COUNT(*) FROM leave_quotas q WHERE q.type_id = t.id) AS quota_count,
                (SELECT COUNT(*) FROM leave_records r WHERE r.type_id = t.id AND r.status = 'active') AS record_count
         FROM leave_types t
-        WHERE t.user_id = ?
+        WHERE t.user_id = ? AND t.is_other_bucket = 0
         ORDER BY t.is_archived ASC, t.sort_order ASC, t.id ASC
         """,
         (user["id"],),
@@ -77,6 +84,7 @@ def settings_types_page(request: Request, conn: sqlite3.Connection = Depends(get
             "page_title": "假期类型与规则",
             "active_nav": "settings_types",
             "types": [dict(t) for t in types],
+            "cycle_labels": CYCLE_LABELS,
             "cur_year": date.today().year,
             "msg": request.query_params.get("msg", ""),
             "err": request.query_params.get("err", ""),
@@ -101,6 +109,8 @@ def settings_create_type(
     fixed_remind_days: str = Form(""),
     accrual_remind_days: str = Form(""),
     remind_days_before: str = Form(""),
+    cycle_type: str = Form("year"),
+    auto_renew: str = Form(""),
     description: str = Form(""),
     create_current_quota: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
@@ -115,6 +125,8 @@ def settings_create_type(
     unit_val = 0.5 if float(min_unit) == 0.5 else 1.0
     if count_mode not in ("workday", "calendar_day"):
         count_mode = "workday"
+    clean_cycle = cycle_type if cycle_type in ("month", "quarter", "year") else "year"
+    auto_renew_val = 1 if (quota_mode == "fixed" and auto_renew == "1") else 0
 
     try:
         d_days = _parse_opt_float(default_days) if quota_mode == "fixed" else None
@@ -143,9 +155,10 @@ def settings_create_type(
         INSERT INTO leave_types (
             user_id, name, color, quota_mode, min_unit, count_mode,
             default_days, default_max_splits, default_extend_months, default_extend_max_days,
-            default_valid_months, max_balance_warning, remind_days_before, description
+            default_valid_months, max_balance_warning, remind_days_before,
+            cycle_type, auto_renew, description
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user["id"],
@@ -161,18 +174,18 @@ def settings_create_type(
             d_val_m,
             max_warn,
             remind_days,
+            clean_cycle,
+            auto_renew_val,
             description.strip(),
         ),
     )
     new_type_id = int(cur.lastrowid)
     conn.execute("UPDATE users SET onboarding_dismissed = 1 WHERE id = ?", (user["id"],))
 
-    # 快捷体验：创建固定假期类型时勾选同时生成当年周期额度
+    # 快捷体验：创建固定假期类型时勾选同时生成当前周期额度（按月/季/年计算边界）
     if quota_mode == "fixed" and create_current_quota == "1":
-        cur_year = date.today().year
-        v_from = f"{cur_year}-01-01"
-        v_to = f"{cur_year}-12-31"
-        ext_to = add_months(date(cur_year, 12, 31), d_ext_m).isoformat() if d_ext_m else None
+        p_label, v_from, v_to = compute_cycle_bounds(date.today(), clean_cycle)
+        ext_to = add_months(date.fromisoformat(v_to), d_ext_m).isoformat() if d_ext_m else None
         conn.execute(
             """
             INSERT INTO leave_quotas (
@@ -184,7 +197,7 @@ def settings_create_type(
             (
                 user["id"],
                 new_type_id,
-                f"{cur_year}年度",
+                p_label,
                 d_days,
                 d_splits,
                 v_from,
@@ -213,6 +226,8 @@ def settings_update_type(
     default_valid_months: str = Form(""),
     max_balance_warning: str = Form(""),
     remind_days_before: str = Form(""),
+    cycle_type: str = Form("year"),
+    auto_renew: str = Form(""),
     description: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -232,6 +247,8 @@ def settings_update_type(
     unit_val = 0.5 if float(min_unit) == 0.5 else 1.0
     if count_mode not in ("workday", "calendar_day"):
         count_mode = "workday"
+    clean_cycle = cycle_type if cycle_type in ("month", "quarter", "year") else "year"
+    auto_renew_val = 1 if (quota_mode == "fixed" and auto_renew == "1") else 0
 
     try:
         d_days = _parse_opt_float(default_days) if quota_mode == "fixed" else None
@@ -257,7 +274,7 @@ def settings_update_type(
         SET name = ?, color = ?, quota_mode = ?, min_unit = ?, count_mode = ?,
             default_days = ?, default_max_splits = ?, default_extend_months = ?,
             default_extend_max_days = ?, default_valid_months = ?, max_balance_warning = ?,
-            remind_days_before = ?, description = ?
+            remind_days_before = ?, cycle_type = ?, auto_renew = ?, description = ?
         WHERE id = ? AND user_id = ?
         """,
         (
@@ -273,6 +290,8 @@ def settings_update_type(
             d_val_m,
             max_warn,
             remind_days,
+            clean_cycle,
+            auto_renew_val,
             description.strip(),
             type_id,
             user["id"],
@@ -500,42 +519,53 @@ def settings_generate_year_quotas(
     ).fetchall()
 
     created = 0
-    label = f"{target_year}年度"
     for lt in fixed_types:
-        exists = conn.execute(
-            "SELECT 1 FROM leave_quotas WHERE user_id = ? AND type_id = ? AND period_label = ?",
-            (user["id"], lt["id"], label),
-        ).fetchone()
-        if exists:
-            continue
-        v_from = f"{target_year}-01-01"
-        v_to = f"{target_year}-12-31"
-        ext_to = (
-            add_months(date(target_year, 12, 31), int(lt["default_extend_months"])).isoformat()
-            if lt["default_extend_months"]
-            else None
-        )
-        conn.execute(
-            """
-            INSERT INTO leave_quotas (
-                user_id, type_id, period_label, total_days, max_splits,
-                valid_from, valid_to, extend_to, extend_max_days, note
+        ctype = lt["cycle_type"] if "cycle_type" in lt.keys() and lt["cycle_type"] else "year"
+        if ctype == "month":
+            ref_dates = [date(target_year, m, 1) for m in range(1, 13)]
+        elif ctype == "quarter":
+            ref_dates = [date(target_year, m, 1) for m in (1, 4, 7, 10)]
+        else:
+            ref_dates = [date(target_year, 1, 1)]
+
+        for rd in ref_dates:
+            label, v_from, v_to = compute_cycle_bounds(rd, ctype)
+            exists = conn.execute(
+                """
+                SELECT 1 FROM leave_quotas
+                WHERE user_id = ? AND type_id = ?
+                  AND (period_label = ? OR (valid_from = ? AND valid_to = ?))
+                """,
+                (user["id"], lt["id"], label, v_from, v_to),
+            ).fetchone()
+            if exists:
+                continue
+            ext_to = (
+                add_months(date.fromisoformat(v_to), int(lt["default_extend_months"])).isoformat()
+                if lt["default_extend_months"]
+                else None
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '按类型默认规则一键生成')
-            """,
-            (
-                user["id"],
-                lt["id"],
-                label,
-                lt["default_days"],
-                lt["default_max_splits"],
-                v_from,
-                v_to,
-                ext_to,
-                lt["default_extend_max_days"] if ext_to else None,
-            ),
-        )
-        created += 1
+            conn.execute(
+                """
+                INSERT INTO leave_quotas (
+                    user_id, type_id, period_label, total_days, max_splits,
+                    valid_from, valid_to, extend_to, extend_max_days, note
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '按类型默认规则一键生成')
+                """,
+                (
+                    user["id"],
+                    lt["id"],
+                    label,
+                    lt["default_days"],
+                    lt["default_max_splits"],
+                    v_from,
+                    v_to,
+                    ext_to,
+                    lt["default_extend_max_days"] if ext_to else None,
+                ),
+            )
+            created += 1
 
     return RedirectResponse(
         f"/settings/quotas?msg={quote(f'已为 {target_year} 年生成 {created} 笔固定周期额度')}",
@@ -733,7 +763,7 @@ def settings_export_csv(request: Request, conn: sqlite3.Connection = Depends(get
     today = date.today().isoformat()
     rows = conn.execute(
         """
-        SELECT r.*, t.name AS type_name, q.period_label
+        SELECT r.*, COALESCE(NULLIF(r.custom_name, ''), t.name) AS type_name, q.period_label
         FROM leave_records r
         JOIN leave_types t ON t.id = r.type_id
         LEFT JOIN leave_quotas q ON q.id = r.quota_id

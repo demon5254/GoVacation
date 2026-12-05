@@ -26,6 +26,8 @@
   const saveBtn = document.getElementById("btn-save-record");
   const remarkEl = document.getElementById("remark-input");
   const countsSplitEl = document.getElementById("counts-split-input");
+  const advancedSplitBox = document.getElementById("advanced-split-box");
+  const customNameEl = document.getElementById("custom-name-input");
   const confirmModal = document.getElementById("confirm-last-split-modal");
   const confirmMsgEl = document.getElementById("confirm-last-split-msg");
   const confirmOkBtn = document.getElementById("btn-confirm-last-split");
@@ -339,6 +341,9 @@
   }
 
   function updateOptionMeta() {
+    if (advancedSplitBox) {
+      advancedSplitBox.style.display = currentOption && currentOption.quota_mode === "fixed" ? "" : "none";
+    }
     if (!currentOption || !metaHintEl) return;
     const unitTxt = isHalfMode() ? "0.5 天（上下午可选）" : "1 天（整天）";
     const modeTxt = currentOption.count_mode === "workday" ? "默认跳过周末与节假日" : "默认含自然日";
@@ -418,7 +423,8 @@
     const gridEnd = new Date(lastDay);
     gridEnd.setDate(gridEnd.getDate() + endOffset);
 
-    const accentColor = (currentOption && currentOption.color) || "#2563EB";
+    const checkedCustomColor = document.querySelector('input[name="custom_color"]:checked');
+    const accentColor = (checkedCustomColor && checkedCustomColor.value) || (currentOption && currentOption.color) || "#2563EB";
     const activeYM = ymKey(focusedYear, focusedMonth);
     const frag = document.createDocumentFragment();
 
@@ -726,6 +732,7 @@
     saveBtn.textContent = "保存中...";
 
     try {
+      const checkedColor = document.querySelector('input[name="custom_color"]:checked');
       const res = await fetch(submitUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -733,8 +740,10 @@
           type_id: currentOption.type_id,
           quota_id: currentOption.quota_id,
           days,
-          counts_split: countsSplitEl ? countsSplitEl.checked : true,
+          counts_split: currentOption.quota_mode === "fixed" && countsSplitEl ? countsSplitEl.checked : false,
           remark: remarkEl ? remarkEl.value : "",
+          custom_name: customNameEl ? customNameEl.value.trim() : "",
+          custom_color: checkedColor ? checkedColor.value : "",
           confirm_last_split: Boolean(confirmLastSplit),
         }),
       });
@@ -764,6 +773,10 @@
       submitRecord(true);
     });
   }
+
+  document.querySelectorAll('input[name="custom_color"]').forEach((r) => {
+    r.addEventListener("change", rerenderKeepingScroll);
+  });
 
   // 初始化连续日历窗口并定位到初始月份
   updateOptionMeta();

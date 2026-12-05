@@ -54,6 +54,128 @@ STATUS_LABELS = {
     "cancelled": "已取消",
 }
 
+CYCLE_LABELS = {
+    "month": "按月",
+    "quarter": "按季",
+    "year": "按年",
+}
+
+
+def compute_cycle_bounds(ref_date: date, cycle_type: str) -> Tuple[str, str, str]:
+    """根据周期类型（month / quarter / year）返回 (period_label, valid_from, valid_to)。"""
+    ctype = cycle_type if cycle_type in ("month", "quarter", "year") else "year"
+    if ctype == "month":
+        last_d = calendar.monthrange(ref_date.year, ref_date.month)[1]
+        return (
+            f"{ref_date.year}年{ref_date.month:02d}月",
+            date(ref_date.year, ref_date.month, 1).isoformat(),
+            date(ref_date.year, ref_date.month, last_d).isoformat(),
+        )
+    if ctype == "quarter":
+        q_num = (ref_date.month - 1) // 3 + 1
+        start_m = (q_num - 1) * 3 + 1
+        end_m = start_m + 2
+        last_d = calendar.monthrange(ref_date.year, end_m)[1]
+        return (
+            f"{ref_date.year}年Q{q_num}",
+            date(ref_date.year, start_m, 1).isoformat(),
+            date(ref_date.year, end_m, last_d).isoformat(),
+        )
+    return (
+        f"{ref_date.year}年度",
+        f"{ref_date.year}-01-01",
+        f"{ref_date.year}-12-31",
+    )
+
+
+def ensure_auto_renew_quotas(
+    conn: sqlite3.Connection,
+    user_id: int,
+    today_iso: Optional[str] = None,
+) -> int:
+    """为开启「自动生成新周期额度」的启用中固定周期假，按月/季/年自动补齐当前周期额度（幂等）。"""
+    ref_date = date.fromisoformat(today_iso) if today_iso else date.today()
+    types = conn.execute(
+        """
+        SELECT * FROM leave_types
+        WHERE user_id = ? AND quota_mode = 'fixed' AND is_archived = 0 AND auto_renew = 1
+        ORDER BY sort_order ASC, id ASC
+        """,
+        (user_id,),
+    ).fetchall()
+
+    created = 0
+    for lt in types:
+        ctype = lt["cycle_type"] if "cycle_type" in lt.keys() and lt["cycle_type"] else "year"
+        label, v_from, v_to = compute_cycle_bounds(ref_date, ctype)
+        exists = conn.execute(
+            """
+            SELECT 1 FROM leave_quotas
+            WHERE user_id = ? AND type_id = ?
+              AND (period_label = ? OR (valid_from = ? AND valid_to = ?))
+            LIMIT 1
+            """,
+            (user_id, lt["id"], label, v_from, v_to),
+        ).fetchone()
+        if exists:
+            continue
+
+        ext_to = (
+            add_months(date.fromisoformat(v_to), int(lt["default_extend_months"])).isoformat()
+            if lt["default_extend_months"]
+            else None
+        )
+        conn.execute(
+            """
+            INSERT INTO leave_quotas (
+                user_id, type_id, period_label, total_days, max_splits,
+                valid_from, valid_to, extend_to, extend_max_days, note
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '新周期自动生成')
+            """,
+            (
+                user_id,
+                lt["id"],
+                label,
+                lt["default_days"],
+                lt["default_max_splits"],
+                v_from,
+                v_to,
+                ext_to,
+                lt["default_extend_max_days"] if ext_to else None,
+            ),
+        )
+        created += 1
+    return created
+
+
+def get_or_create_other_bucket_type(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
+    """获取或惰性创建该用户的内置「其他假」承载类型（用于婚假、产假等一次性假期）。"""
+    row = conn.execute(
+        "SELECT * FROM leave_types WHERE user_id = ? AND is_other_bucket = 1 LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    if row is not None:
+        return row
+    # 避免与用户手动创建的同名类型冲突
+    base_name = "__其他假__"
+    exists_name = conn.execute(
+        "SELECT 1 FROM leave_types WHERE user_id = ? AND name = ?",
+        (user_id, "其他假"),
+    ).fetchone()
+    bucket_name = base_name if exists_name else "其他假"
+    cur = conn.execute(
+        """
+        INSERT INTO leave_types (
+            user_id, name, color, quota_mode, min_unit, count_mode,
+            cycle_type, auto_renew, is_other_bucket, sort_order, description
+        )
+        VALUES (?, ?, '#7C3AED', 'unlimited', 0.5, 'calendar_day', 'year', 0, 1, 999, '系统内置其他假（用于婚假、产假等临时/一次性假期）')
+        """,
+        (user_id, bucket_name),
+    )
+    return conn.execute("SELECT * FROM leave_types WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+
 
 def compute_fixed_quota_stats(
     conn: sqlite3.Connection,
@@ -459,7 +581,7 @@ def check_date_conflicts(
     placeholders = ",".join("?" for _ in dates)
     params: List[Any] = [user_id, *dates]
     sql = f"""
-        SELECT d.leave_date, d.period, t.name AS type_name
+        SELECT d.leave_date, d.period, COALESCE(NULLIF(r.custom_name, ''), t.name) AS type_name
         FROM leave_record_days d
         JOIN leave_records r ON r.id = d.record_id
         JOIN leave_types t ON t.id = r.type_id
@@ -498,6 +620,8 @@ def validate_and_save_record(
     confirm_last_split: bool = False,
     editing_record_id: Optional[int] = None,
     today_iso: Optional[str] = None,
+    custom_name: str = "",
+    custom_color: str = "",
 ) -> int:
     """
     完整校验并保存（新增或编辑）一条休假主记录及其日级明细。
@@ -699,6 +823,8 @@ def validate_and_save_record(
 
     # 3. 写入主表与日级明细表
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clean_custom_name = custom_name.strip()
+    clean_custom_color = custom_color.strip()
     if editing_record_id is not None:
         existing_rec = conn.execute(
             "SELECT id, type_id FROM leave_records WHERE id = ? AND user_id = ?",
@@ -711,7 +837,8 @@ def validate_and_save_record(
             """
             UPDATE leave_records
             SET type_id = ?, quota_id = ?, start_date = ?, end_date = ?,
-                days_used = ?, counts_split = ?, status = 'active', remark = ?, updated_at = ?
+                days_used = ?, counts_split = ?, status = 'active',
+                custom_name = ?, custom_color = ?, remark = ?, updated_at = ?
             WHERE id = ? AND user_id = ?
             """,
             (
@@ -721,6 +848,8 @@ def validate_and_save_record(
                 end_date,
                 days_used,
                 counts_split,
+                clean_custom_name,
+                clean_custom_color,
                 remark.strip(),
                 now_str,
                 editing_record_id,
@@ -736,9 +865,9 @@ def validate_and_save_record(
             """
             INSERT INTO leave_records (
                 user_id, type_id, quota_id, start_date, end_date,
-                days_used, counts_split, status, remark, created_at, updated_at
+                days_used, counts_split, status, custom_name, custom_color, remark, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -748,6 +877,8 @@ def validate_and_save_record(
                 end_date,
                 days_used,
                 counts_split,
+                clean_custom_name,
+                clean_custom_color,
                 remark.strip(),
                 now_str,
                 now_str,
@@ -785,10 +916,13 @@ def build_dashboard_data(
     today = today_iso or date.today().isoformat()
     cur_year = date.fromisoformat(today).year
 
+    # 自动按月/季/年为已开启自动续期的固定假补齐当前周期额度
+    ensure_auto_renew_quotas(conn, user_id, today)
+
     types = conn.execute(
         """
         SELECT * FROM leave_types
-        WHERE user_id = ? AND is_archived = 0
+        WHERE user_id = ? AND is_archived = 0 AND is_other_bucket = 0
         ORDER BY sort_order ASC, id ASC
         """,
         (user_id,),
@@ -909,7 +1043,9 @@ def build_dashboard_data(
     # 近期即将开始或正在进行的休假提醒（未来 14 天内）
     upcoming = conn.execute(
         """
-        SELECT r.*, t.name AS type_name, t.color AS type_color
+        SELECT r.*,
+               COALESCE(NULLIF(r.custom_name, ''), t.name) AS type_name,
+               COALESCE(NULLIF(r.custom_color, ''), t.color) AS type_color
         FROM leave_records r
         JOIN leave_types t ON t.id = r.type_id
         WHERE r.user_id = ? AND r.status = 'active' AND r.end_date >= ?
@@ -949,10 +1085,28 @@ def build_dashboard_data(
     ).fetchall()
     years = sorted({cur_year, *[int(r["y"]) for r in year_rows if r["y"] and r["y"].isdigit()]}, reverse=True)
 
+    # 统计内置「其他假」本年度累计天数与次数
+    stat_year = int(filter_mode) if filter_mode.isdigit() else cur_year
+    other_bucket = conn.execute(
+        "SELECT id FROM leave_types WHERE user_id = ? AND is_other_bucket = 1 LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    if other_bucket is not None:
+        other_leave_stats = compute_unlimited_type_stats(conn, user_id, other_bucket["id"], stat_year, today)
+    else:
+        other_leave_stats = {
+            "year": stat_year,
+            "total_days": 0.0,
+            "taken_days": 0.0,
+            "planned_days": 0.0,
+            "record_count": 0,
+        }
+
     return {
         "fixed_cards": fixed_cards,
         "accrual_cards": accrual_cards,
         "unlimited_cards": unlimited_cards,
+        "other_leave_stats": other_leave_stats,
         "alerts": alerts,
         "years": years,
         "has_any_type": len(types) > 0,

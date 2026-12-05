@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS leave_types (
     default_valid_months    INTEGER,
     max_balance_warning     REAL,
     remind_days_before      INTEGER,
+    cycle_type              TEXT    NOT NULL DEFAULT 'year'
+                            CHECK (cycle_type IN ('month', 'quarter', 'year')),
+    auto_renew              INTEGER NOT NULL DEFAULT 0 CHECK (auto_renew IN (0, 1)),
+    is_other_bucket         INTEGER NOT NULL DEFAULT 0 CHECK (is_other_bucket IN (0, 1)),
     sort_order              INTEGER NOT NULL DEFAULT 0,
     is_archived             INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
     description             TEXT    NOT NULL DEFAULT '',
@@ -85,6 +89,8 @@ CREATE TABLE IF NOT EXISTS leave_records (
     counts_split INTEGER NOT NULL DEFAULT 1 CHECK (counts_split IN (0, 1)),
     status       TEXT    NOT NULL DEFAULT 'active'
                  CHECK (status IN ('active', 'cancelled')),
+    custom_name  TEXT    NOT NULL DEFAULT '',
+    custom_color TEXT    NOT NULL DEFAULT '',
     remark       TEXT    NOT NULL DEFAULT '',
     created_at   TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
     updated_at   TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
@@ -176,6 +182,17 @@ def init_db(db_path: Path | None = None) -> None:
         type_cols = {row["name"] for row in conn.execute("PRAGMA table_info(leave_types)").fetchall()}
         if "remind_days_before" not in type_cols:
             conn.execute("ALTER TABLE leave_types ADD COLUMN remind_days_before INTEGER")
+        if "cycle_type" not in type_cols:
+            conn.execute("ALTER TABLE leave_types ADD COLUMN cycle_type TEXT NOT NULL DEFAULT 'year'")
+        if "auto_renew" not in type_cols:
+            conn.execute("ALTER TABLE leave_types ADD COLUMN auto_renew INTEGER NOT NULL DEFAULT 0")
+        if "is_other_bucket" not in type_cols:
+            conn.execute("ALTER TABLE leave_types ADD COLUMN is_other_bucket INTEGER NOT NULL DEFAULT 0")
+        rec_cols = {row["name"] for row in conn.execute("PRAGMA table_info(leave_records)").fetchall()}
+        if "custom_name" not in rec_cols:
+            conn.execute("ALTER TABLE leave_records ADD COLUMN custom_name TEXT NOT NULL DEFAULT ''")
+        if "custom_color" not in rec_cols:
+            conn.execute("ALTER TABLE leave_records ADD COLUMN custom_color TEXT NOT NULL DEFAULT ''")
         # 确保固定系统管理员 admin 存在（密码使用 PBKDF2-SHA256 加密存储）
         row = conn.execute(
             "SELECT id FROM users WHERE username = ?", (ADMIN_USERNAME,)

@@ -230,8 +230,8 @@
   {% endfor %}
   {% endif %}
 
-  <!-- 3. 无限制假期（病假、事假等） -->
-  {% if unlimited_cards %}
+  <!-- 3. 无限制假期（病假、事假、其他假等） -->
+  {% if unlimited_cards or not show_onboarding %}
   <div class="section-title">随请随记（无额度限制）</div>
   {% for item in unlimited_cards %}
   {% set t = item.type %}
@@ -249,6 +249,97 @@
     </div>
   </div>
   {% endfor %}
+
+  <!-- 内置「其他假」卡片（婚假、产假、丧假等一次性假期，点击直接弹窗登记） -->
+  <div class="card card-tight card-link" data-open-modal="modal-other-leave" style="cursor: pointer;">
+    <div class="row-between">
+      <div class="row-wrap" style="gap: 7px;">
+        <span class="color-dot" style="background: #7C3AED;"></span>
+        <span style="font-weight: 600;">其他假</span>
+        <span style="font-size: 12px; color: var(--ink-muted);" class="tnum">
+          {% if other_leave_stats.record_count > 0 %}
+          {{ other_leave_stats.year }}年累计 {{ other_leave_stats.total_days|fmt_days }} 天 · {{ other_leave_stats.record_count }} 次
+          {% else %}
+          婚假、产假等临时/一次性假期
+          {% endif %}
+        </span>
+      </div>
+      <button type="button" class="btn btn-xs" data-open-modal="modal-other-leave">记假</button>
+    </div>
+  </div>
+
+  <!-- 「其他假」快捷登记弹窗（无需预设规则、无高级拆分选项） -->
+  <div id="modal-other-leave" class="modal-backdrop">
+    <div class="modal-box" style="max-width: 440px;">
+      <h3 class="modal-title">登记其他假</h3>
+      <div id="other-leave-error" class="banner banner-danger" style="display: none; margin-bottom: 10px;"></div>
+      <form id="other-leave-form" class="stack" data-today="{{ today }}">
+        <div class="field">
+          <label for="other-leave-name">假期名称</label>
+          <input id="other-leave-name" type="text" maxlength="32" placeholder="如：婚假、产假、陪产假、丧假" required>
+        </div>
+
+        <div class="field">
+          <label>标签色</label>
+          <div class="color-swatches" id="other-leave-colors">
+            {% for c in PRESET_COLORS %}
+            <label class="swatch-item" title="{{ c.name }}">
+              <input type="radio" name="other_color" value="{{ c.hex }}" {% if c.hex == '#7C3AED' %}checked{% endif %}>
+              <span class="swatch-circle" style="background: {{ c.hex }};"></span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="field">
+          <label>选择休假时间（点起止可连选，再轻点单日微调）</label>
+          <div style="border: 1px solid var(--border); border-radius: 10px; padding: 8px;">
+            <div class="cal-header" style="margin-bottom: 6px;">
+              <button id="other-cal-prev" type="button" class="btn btn-xs">上月</button>
+              <button id="other-cal-month-btn" type="button" class="cal-month-trigger tnum" aria-expanded="false">
+                <span id="other-cal-month-text">{{ cur_year }}年</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <button id="other-cal-next" type="button" class="btn btn-xs">下月</button>
+            </div>
+            <div id="other-cal-month-picker" class="month-picker-panel"></div>
+
+            <div class="row-between" style="margin-bottom: 6px; flex-wrap: wrap; gap: 4px;">
+              <span style="font-size: 11px; color: var(--ink-muted);">上下滑动可跨月选日</span>
+              <div class="row-wrap" style="gap: 4px;">
+                <button id="other-btn-all" type="button" class="btn btn-xs">含自然日</button>
+                <button id="other-btn-workday" type="button" class="btn btn-xs">跳过假日</button>
+                <button id="other-btn-clear" type="button" class="btn btn-xs">清空</button>
+              </div>
+            </div>
+
+            <div class="cal-weekdays">
+              <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+            </div>
+            <div id="other-cal-viewport" class="cal-scroll-viewport compact-mode">
+              <div id="other-cal-grid" class="cal-grid"></div>
+            </div>
+
+            <div id="other-cal-summary" class="tnum" style="margin-top: 8px; font-size: 12px; font-weight: 500; color: var(--ink-secondary);">
+              请在日历上点选休假日期
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="other-leave-remark">备注（选填）</label>
+          <input id="other-leave-remark" type="text" placeholder="如：登记领证、医院产检">
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-sm" data-close-modal>取消</button>
+          <button id="other-leave-submit" type="submit" class="btn btn-primary btn-sm" disabled>保存休假</button>
+        </div>
+      </form>
+    </div>
+  </div>
   {% endif %}
 
   {% if not fixed_cards and not accrual_cards and not unlimited_cards and not show_onboarding %}
@@ -262,4 +353,383 @@
 </div>
 {% endblock %}
 
-{% block scripts %}{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const modal = document.getElementById("modal-other-leave");
+  const form = document.getElementById("other-leave-form");
+  if (!modal || !form) return;
+
+  const nameInput = document.getElementById("other-leave-name");
+  const remarkInput = document.getElementById("other-leave-remark");
+  const errorEl = document.getElementById("other-leave-error");
+  const submitBtn = document.getElementById("other-leave-submit");
+  const summaryEl = document.getElementById("other-cal-summary");
+  const viewportEl = document.getElementById("other-cal-viewport");
+  const gridEl = document.getElementById("other-cal-grid");
+  const monthBtn = document.getElementById("other-cal-month-btn");
+  const monthTextEl = document.getElementById("other-cal-month-text");
+  const monthPickerPanel = document.getElementById("other-cal-month-picker");
+  const prevBtn = document.getElementById("other-cal-prev");
+  const nextBtn = document.getElementById("other-cal-next");
+  const btnAll = document.getElementById("other-btn-all");
+  const btnWorkday = document.getElementById("other-btn-workday");
+  const btnClear = document.getElementById("other-btn-clear");
+
+  const todayStr = form.getAttribute("data-today") || "";
+  const tParts = todayStr.split("-").map(Number);
+  let focusedYear = tParts.length === 3 ? tParts[0] : new Date().getFullYear();
+  let focusedMonth = tParts.length === 3 ? tParts[1] : new Date().getMonth() + 1;
+  let rangeStartYM = null;
+  let rangeEndYM = null;
+  let isExtending = false;
+  let ignoreScrollUntil = 0;
+  let scrollRafId = null;
+
+  const selected = new Set();
+  const monthCache = new Map();
+  const pending = new Map();
+  let rangeAnchor = null;
+  let rangeFormed = false;
+  let initialized = false;
+
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function ymKey(y, m) { return `${y}-${pad(m)}`; }
+  function ymIndex(y, m) { return y * 12 + (m - 1); }
+  function addMonthYM(y, m, d) {
+    const t = y * 12 + (m - 1) + d;
+    return { year: Math.floor(t / 12), month: (t % 12) + 1 };
+  }
+  function isoDate(y, m, d) { return `${y}-${pad(m)}-${pad(d)}`; }
+  function parseIso(s) { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); }
+  function getAccentColor() {
+    const checked = form.querySelector('input[name="other_color"]:checked');
+    return checked ? checked.value : "#7C3AED";
+  }
+
+  function showError(msg) {
+    if (!msg) {
+      errorEl.style.display = "none";
+      errorEl.textContent = "";
+    } else {
+      errorEl.style.display = "flex";
+      errorEl.textContent = msg;
+    }
+  }
+
+  async function fetchMonthData(y, m) {
+    const key = ymKey(y, m);
+    if (monthCache.has(key)) return monthCache.get(key);
+    if (pending.has(key)) return pending.get(key);
+    const p = fetch(`/api/calendar-picker-data?year=${y}&month=${m}`)
+      .then((r) => r.json())
+      .then((d) => { monthCache.set(key, d); pending.delete(key); return d; })
+      .catch(() => { pending.delete(key); return { year: y, month: m, holidays: {}, occupied: {} }; });
+    pending.set(key, p);
+    return p;
+  }
+
+  async function ensureMonthsLoaded(sYM, eYM) {
+    const tasks = [];
+    let cur = { year: sYM.year, month: sYM.month };
+    while (ymIndex(cur.year, cur.month) <= ymIndex(eYM.year, eYM.month)) {
+      tasks.push(fetchMonthData(cur.year, cur.month));
+      cur = addMonthYM(cur.year, cur.month, 1);
+    }
+    await Promise.all(tasks);
+  }
+
+  function getHoliday(ds) {
+    const d = monthCache.get(ds.slice(0, 7));
+    return d && d.holidays ? d.holidays[ds] || null : null;
+  }
+  function isOccupied(ds) {
+    const d = monthCache.get(ds.slice(0, 7));
+    return Boolean(d && d.occupied && d.occupied[ds] && d.occupied[ds].length > 0);
+  }
+  function isWorkday(ds) {
+    const hol = getHoliday(ds);
+    if (hol) return hol.day_type === "workday";
+    const wd = parseIso(ds).getDay();
+    return wd !== 0 && wd !== 6;
+  }
+
+  function updateSummary() {
+    const sorted = Array.from(selected).sort();
+    if (sorted.length === 0) {
+      summaryEl.textContent = "请在日历上点选休假日期";
+      submitBtn.disabled = true;
+      return;
+    }
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    summaryEl.textContent = `实休 ${sorted.length} 天（${first === last ? first : `${first} 至 ${last}`}）`;
+    submitBtn.disabled = false;
+  }
+
+  function updateMonthEmphasis() {
+    const activeYM = ymKey(focusedYear, focusedMonth);
+    monthTextEl.textContent = `${focusedYear}年${focusedMonth}月`;
+    const cells = gridEl.children;
+    for (let i = 0; i < cells.length; i++) {
+      cells[i].classList.toggle("cal-other-month", cells[i].dataset.ym !== activeYM);
+    }
+  }
+
+  function renderGrid() {
+    if (!rangeStartYM || !rangeEndYM) return;
+    const firstDay = new Date(rangeStartYM.year, rangeStartYM.month - 1, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const gridStart = new Date(firstDay);
+    gridStart.setDate(gridStart.getDate() - startOffset);
+
+    const lastDay = new Date(rangeEndYM.year, rangeEndYM.month, 0);
+    const endOffset = 6 - ((lastDay.getDay() + 6) % 7);
+    const gridEnd = new Date(lastDay);
+    gridEnd.setDate(gridEnd.getDate() + endOffset);
+
+    const activeYM = ymKey(focusedYear, focusedMonth);
+    const accent = getAccentColor();
+    const frag = document.createDocumentFragment();
+    const cur = new Date(gridStart);
+
+    while (cur <= gridEnd) {
+      const y = cur.getFullYear(), m = cur.getMonth() + 1, d = cur.getDate();
+      const ds = isoDate(y, m, d);
+      const cellYM = ymKey(y, m);
+      const hol = getHoliday(ds);
+      const occ = isOccupied(ds);
+      const isSel = selected.has(ds);
+      const wd = cur.getDay();
+
+      const cell = document.createElement("div");
+      cell.className = "cal-cell-full";
+      cell.style.minHeight = "40px";
+      cell.dataset.date = ds;
+      cell.dataset.ym = cellYM;
+      if (cellYM !== activeYM) cell.classList.add("cal-other-month");
+      if (wd === 0 || wd === 6) cell.classList.add("weekend");
+      if (occ) cell.classList.add("occupied");
+      if (isSel) {
+        cell.classList.add("selected");
+        cell.style.background = accent;
+      }
+      if (rangeAnchor === ds) cell.classList.add("anchor");
+
+      const monthTag = d === 1 ? `<span class="cal-month-tag tnum">${m === 1 ? `${String(y).slice(2)}年1月` : `${m}月`}</span>` : "";
+      const badge = hol ? `<span class="cal-badge ${hol.day_type === "holiday" ? "cal-badge-hol" : "cal-badge-work"}">${hol.day_type === "holiday" ? "休" : "班"}</span>` : "";
+      cell.innerHTML = `${monthTag}<span class="cal-day-num tnum">${d}</span>${badge}`;
+      cell.addEventListener("click", () => handleDayClick(ds));
+      frag.appendChild(cell);
+
+      cur.setDate(cur.getDate() + 1);
+    }
+    gridEl.innerHTML = "";
+    gridEl.appendChild(frag);
+  }
+
+  function rerenderKeepingScroll() {
+    const top = viewportEl.scrollTop;
+    renderGrid();
+    viewportEl.scrollTop = top;
+  }
+
+  async function fillRange(aIso, bIso, workdayOnly) {
+    let start = aIso <= bIso ? aIso : bIso;
+    let end = aIso <= bIso ? bIso : aIso;
+    const s = parseIso(start), e = parseIso(end);
+    await ensureMonthsLoaded({ year: s.getFullYear(), month: s.getMonth() + 1 }, { year: e.getFullYear(), month: e.getMonth() + 1 });
+
+    selected.clear();
+    const cur = parseIso(start);
+    const last = parseIso(end);
+    while (cur <= last) {
+      const ds = isoDate(cur.getFullYear(), cur.getMonth() + 1, cur.getDate());
+      if (!isOccupied(ds) && (!workdayOnly || isWorkday(ds))) {
+        selected.add(ds);
+      }
+      cur.setDate(cur.getDate() + 1);
+    }
+    rangeFormed = selected.size > 0;
+    rangeAnchor = null;
+    rerenderKeepingScroll();
+    updateSummary();
+  }
+
+  function handleDayClick(ds) {
+    if (isOccupied(ds)) return;
+    if (!rangeFormed && !rangeAnchor) {
+      selected.add(ds);
+      rangeAnchor = ds;
+      rerenderKeepingScroll();
+      updateSummary();
+      return;
+    }
+    if (!rangeFormed && rangeAnchor) {
+      if (rangeAnchor === ds) {
+        selected.delete(ds);
+        rangeAnchor = null;
+        rerenderKeepingScroll();
+        updateSummary();
+      } else {
+        // 其他假（如婚假、产假）默认按自然日连选，同时提供按钮可一键切换跳过假日
+        fillRange(rangeAnchor, ds, false);
+      }
+      return;
+    }
+    if (selected.has(ds)) selected.delete(ds);
+    else selected.add(ds);
+    if (selected.size === 0) {
+      rangeFormed = false;
+      rangeAnchor = null;
+    }
+    rerenderKeepingScroll();
+    updateSummary();
+  }
+
+  function scrollToMonth(y, m, behavior) {
+    const target = gridEl.querySelector(`[data-date="${isoDate(y, m, 1)}"]`);
+    if (!target) return;
+    const destTop = Math.max(0, target.offsetTop - 26);
+    ignoreScrollUntil = Date.now() + (behavior === "smooth" ? 380 : 120);
+    if (behavior === "smooth") viewportEl.scrollTo({ top: destTop, behavior: "smooth" });
+    else viewportEl.scrollTop = destTop;
+  }
+
+  async function jumpToMonth(y, m, smooth) {
+    focusedYear = y;
+    focusedMonth = m;
+    const idx = ymIndex(y, m);
+    const inSafe = rangeStartYM && rangeEndYM && idx >= ymIndex(rangeStartYM.year, rangeStartYM.month) + 1 && idx <= ymIndex(rangeEndYM.year, rangeEndYM.month) - 1;
+    if (inSafe) {
+      updateMonthEmphasis();
+      scrollToMonth(y, m, smooth ? "smooth" : "auto");
+      return;
+    }
+    rangeStartYM = addMonthYM(y, m, -2);
+    rangeEndYM = addMonthYM(y, m, 2);
+    await ensureMonthsLoaded(rangeStartYM, rangeEndYM);
+    renderGrid();
+    updateMonthEmphasis();
+    scrollToMonth(y, m, "auto");
+  }
+
+  async function extendTop() {
+    if (isExtending || !rangeStartYM) return;
+    isExtending = true;
+    try {
+      const nextStart = addMonthYM(rangeStartYM.year, rangeStartYM.month, -2);
+      await ensureMonthsLoaded(nextStart, addMonthYM(rangeStartYM.year, rangeStartYM.month, -1));
+      const prevH = viewportEl.scrollHeight, prevTop = viewportEl.scrollTop;
+      rangeStartYM = nextStart;
+      renderGrid();
+      ignoreScrollUntil = Date.now() + 100;
+      viewportEl.scrollTop = prevTop + (viewportEl.scrollHeight - prevH);
+    } finally { isExtending = false; }
+  }
+
+  async function extendBottom() {
+    if (isExtending || !rangeEndYM) return;
+    isExtending = true;
+    try {
+      const nextEnd = addMonthYM(rangeEndYM.year, rangeEndYM.month, 2);
+      await ensureMonthsLoaded(addMonthYM(rangeEndYM.year, rangeEndYM.month, 1), nextEnd);
+      const prevTop = viewportEl.scrollTop;
+      rangeEndYM = nextEnd;
+      renderGrid();
+      viewportEl.scrollTop = prevTop;
+    } finally { isExtending = false; }
+  }
+
+  viewportEl.addEventListener("scroll", () => {
+    if (scrollRafId) return;
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      if (Date.now() < ignoreScrollUntil) return;
+      const midY = viewportEl.scrollTop + viewportEl.clientHeight * 0.44;
+      const cells = gridEl.children;
+      for (let i = 0; i < cells.length; i += 7) {
+        const c = cells[i];
+        if (midY >= c.offsetTop && midY <= c.offsetTop + c.offsetHeight + 4) {
+          const rep = cells[Math.min(i + 3, cells.length - 1)] || c;
+          if (rep.dataset.ym) {
+            const [ny, nm] = rep.dataset.ym.split("-").map(Number);
+            if (ny !== focusedYear || nm !== focusedMonth) {
+              focusedYear = ny; focusedMonth = nm;
+              updateMonthEmphasis();
+            }
+          }
+          break;
+        }
+      }
+      if (viewportEl.scrollTop < 80) extendTop();
+      else if (viewportEl.scrollHeight - viewportEl.scrollTop - viewportEl.clientHeight < 100) extendBottom();
+    });
+  });
+
+  if (window.initMonthPicker) {
+    window.initMonthPicker({
+      triggerEl: monthBtn,
+      panelEl: monthPickerPanel,
+      getYM: () => ({ year: focusedYear, month: focusedMonth }),
+      onSelect: (y, m) => jumpToMonth(y, m, false),
+    });
+  }
+
+  prevBtn.addEventListener("click", () => { const p = addMonthYM(focusedYear, focusedMonth, -1); jumpToMonth(p.year, p.month, true); });
+  nextBtn.addEventListener("click", () => { const n = addMonthYM(focusedYear, focusedMonth, 1); jumpToMonth(n.year, n.month, true); });
+  btnClear.addEventListener("click", () => { selected.clear(); rangeAnchor = null; rangeFormed = false; rerenderKeepingScroll(); updateSummary(); });
+  btnAll.addEventListener("click", () => { const s = Array.from(selected).sort(); if (s.length) fillRange(s[0], s[s.length - 1], false); });
+  btnWorkday.addEventListener("click", () => { const s = Array.from(selected).sort(); if (s.length) fillRange(s[0], s[s.length - 1], true); });
+
+  form.querySelectorAll('input[name="other_color"]').forEach((radio) => {
+    radio.addEventListener("change", rerenderKeepingScroll);
+  });
+
+  modal.addEventListener("gv:modal-opened", () => {
+    showError("");
+    if (!initialized) {
+      initialized = true;
+      jumpToMonth(focusedYear, focusedMonth, false);
+    } else {
+      requestAnimationFrame(() => scrollToMonth(focusedYear, focusedMonth, "auto"));
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const cname = nameInput.value.trim();
+    const sorted = Array.from(selected).sort();
+    if (!cname) { showError("请填写假期名称（如：婚假、产假）。"); nameInput.focus(); return; }
+    if (sorted.length === 0) { showError("请在日历上点选休假日期。"); return; }
+
+    showError("");
+    submitBtn.disabled = true;
+    submitBtn.textContent = "保存中...";
+    try {
+      const res = await fetch("/records/other", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          custom_name: cname,
+          custom_color: getAccentColor(),
+          days: sorted.map((d) => ({ date: d, period: "FULL" })),
+          remark: remarkInput.value || "",
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        window.location.href = data.redirect || "/";
+        return;
+      }
+      showError(data.error || "保存失败，请检查所选日期。");
+    } catch (err) {
+      showError("网络请求失败，请稍后重试。");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "保存休假";
+    }
+  });
+})();
+</script>
+{% endblock %}

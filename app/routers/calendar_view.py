@@ -38,7 +38,9 @@ def _load_calendar_month_data(
         """
         SELECT d.leave_date, d.period, d.day_value,
                r.id AS record_id, r.start_date, r.end_date, r.days_used, r.remark, r.status,
-               t.id AS type_id, t.name AS type_name, t.color AS type_color
+               t.id AS type_id,
+               COALESCE(NULLIF(r.custom_name, ''), t.name) AS type_name,
+               COALESCE(NULLIF(r.custom_color, ''), t.color) AS type_color
         FROM leave_record_days d
         JOIN leave_records r ON r.id = d.record_id
         JOIN leave_types t ON t.id = r.type_id
@@ -50,7 +52,7 @@ def _load_calendar_month_data(
     ).fetchall()
 
     by_date: Dict[str, List[Dict[str, Any]]] = {}
-    legend_map: Dict[int, Dict[str, str]] = {}
+    legend_map: Dict[Tuple[str, str], Dict[str, str]] = {}
 
     for r in day_rows:
         disp = record_display_status(r["status"], r["start_date"], r["end_date"], today_iso)
@@ -69,7 +71,10 @@ def _load_calendar_month_data(
             "status_label": STATUS_LABELS.get(disp, disp),
         }
         by_date.setdefault(r["leave_date"], []).append(entry)
-        legend_map[r["type_id"]] = {"name": r["type_name"], "color": r["type_color"]}
+        legend_map[(r["type_name"], r["type_color"])] = {
+            "name": r["type_name"],
+            "color": r["type_color"],
+        }
 
     return {
         "year": y,
