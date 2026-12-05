@@ -828,8 +828,10 @@ def build_dashboard_data(
                 if include:
                     fixed_cards.append({"type": dict(lt), "stats": stats})
 
-                # 预警逻辑
-                if stats["phase"] == "extended" and (stats["available_days"] or 0) > 0:
+                # 预警逻辑（支持按假期类型自定义到期提前提醒天数；未配置时固定假默认 45 天，0 表示关闭）
+                raw_remind = lt["remind_days_before"] if "remind_days_before" in lt.keys() else None
+                remind_days = 45 if raw_remind is None else int(raw_remind)
+                if remind_days > 0 and stats["phase"] == "extended" and (stats["available_days"] or 0) > 0:
                     alerts.append(
                         {
                             "level": "warning",
@@ -842,9 +844,10 @@ def build_dashboard_data(
                         }
                     )
                 elif (
-                    stats["phase"] == "normal"
+                    remind_days > 0
+                    and stats["phase"] == "normal"
                     and stats["days_to_expiry"] is not None
-                    and 0 <= stats["days_to_expiry"] <= 45
+                    and 0 <= stats["days_to_expiry"] <= remind_days
                     and (stats["available_days"] or 0) > 0
                 ):
                     extra = ""
@@ -881,9 +884,11 @@ def build_dashboard_data(
                         "href": f"/accrual/{lt['id']}",
                     }
                 )
-            # A 单位：临近过期提醒（30 天内）
+            # A 单位：临近过期提醒（支持自定义提前提醒天数，默认 30 天，0 表示关闭）
+            raw_acc_remind = lt["remind_days_before"] if "remind_days_before" in lt.keys() else None
+            acc_remind_days = 30 if raw_acc_remind is None else int(raw_acc_remind)
             nb = stats["nearest_expiry_batch"]
-            if nb and nb["days_left"] is not None and 0 <= nb["days_left"] <= 30:
+            if acc_remind_days > 0 and nb and nb["days_left"] is not None and 0 <= nb["days_left"] <= acc_remind_days:
                 alerts.append(
                     {
                         "level": "warning",

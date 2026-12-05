@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS leave_types (
     default_extend_max_days REAL,
     default_valid_months    INTEGER,
     max_balance_warning     REAL,
+    remind_days_before      INTEGER,
     sort_order              INTEGER NOT NULL DEFAULT 0,
     is_archived             INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
     description             TEXT    NOT NULL DEFAULT '',
@@ -166,12 +167,15 @@ def init_db(db_path: Path | None = None) -> None:
 
     with db_session(target) as conn:
         conn.executescript(SCHEMA_SQL)
-        # 兼容已有数据库：补充 must_change_password 字段
+        # 兼容已有数据库：补充新增字段
         user_cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "must_change_password" not in user_cols:
             conn.execute(
                 "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1))"
             )
+        type_cols = {row["name"] for row in conn.execute("PRAGMA table_info(leave_types)").fetchall()}
+        if "remind_days_before" not in type_cols:
+            conn.execute("ALTER TABLE leave_types ADD COLUMN remind_days_before INTEGER")
         # 确保固定系统管理员 admin 存在（密码使用 PBKDF2-SHA256 加密存储）
         row = conn.execute(
             "SELECT id FROM users WHERE username = ?", (ADMIN_USERNAME,)

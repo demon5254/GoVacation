@@ -7,7 +7,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.deps import get_db, require_user, templates
@@ -430,9 +430,12 @@ async def _handle_record_save(
 def record_cancel(
     request: Request,
     record_id: int,
+    next_url: str = Form("/records"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
     user = require_user(request, conn)
+    target = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/records"
+    sep = "&" if "?" in target else "?"
     rec = conn.execute(
         """
         SELECT r.id, r.type_id, t.quota_mode
@@ -443,7 +446,7 @@ def record_cancel(
         (record_id, user["id"]),
     ).fetchone()
     if rec is None:
-        return RedirectResponse(f"/records?err={quote('记录不存在')}", status_code=303)
+        return RedirectResponse(f"{target}{sep}err={quote('记录不存在')}", status_code=303)
 
     conn.execute(
         "UPDATE leave_records SET status = 'cancelled', updated_at = datetime('now', 'localtime') WHERE id = ?",
@@ -453,24 +456,27 @@ def record_cancel(
     if rec["quota_mode"] == "accrual":
         recalculate_accrual_allocations(conn, user["id"], rec["type_id"])
 
-    return RedirectResponse(f"/records?msg={quote('已取消本次休假，额度与次数已释放')}", status_code=303)
+    return RedirectResponse(f"{target}{sep}msg={quote('已取消本次休假，额度与次数已释放')}", status_code=303)
 
 
 @router.post("/records/{record_id}/delete")
 def record_delete(
     request: Request,
     record_id: int,
+    next_url: str = Form("/records"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
     user = require_user(request, conn)
+    target = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/records"
+    sep = "&" if "?" in target else "?"
     rec = conn.execute(
         "SELECT id, status FROM leave_records WHERE id = ? AND user_id = ?",
         (record_id, user["id"]),
     ).fetchone()
     if rec is None:
-        return RedirectResponse(f"/records?err={quote('记录不存在')}", status_code=303)
+        return RedirectResponse(f"{target}{sep}err={quote('记录不存在')}", status_code=303)
     if rec["status"] != "cancelled":
-        return RedirectResponse(f"/records?err={quote('请先取消休假后再彻底删除')}", status_code=303)
+        return RedirectResponse(f"{target}{sep}err={quote('请先取消休假后再彻底删除')}", status_code=303)
 
     conn.execute("DELETE FROM leave_records WHERE id = ? AND user_id = ?", (record_id, user["id"]))
-    return RedirectResponse(f"/records?msg={quote('已彻底删除该记录')}", status_code=303)
+    return RedirectResponse(f"{target}{sep}msg={quote('已彻底删除该记录')}", status_code=303)

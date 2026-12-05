@@ -1,4 +1,9 @@
 {% extends "base.html" %}
+
+{% block topbar_right %}
+<a href="/" class="btn btn-sm" onclick="if(document.referrer && document.referrer.indexOf(location.host)!==-1){history.back();return false;}">返回</a>
+{% endblock %}
+
 {% block content %}
 <div class="stack">
   <div class="card">
@@ -62,21 +67,25 @@
             <label>最多可分次数（留空不限）</label>
             <input name="max_splits" type="number" min="1" value="{{ quota.max_splits if quota.max_splits is not none else '' }}">
           </div>
-          <div class="field">
+          <div class="field field-full">
             <label>生效日期</label>
             <input name="valid_from" type="date" value="{{ quota.valid_from }}" required>
           </div>
-          <div class="field">
+          <div class="field field-full">
             <label>原周期截止日</label>
             <input name="valid_to" type="date" value="{{ quota.valid_to or '' }}">
           </div>
-          <div class="field">
+          <div class="field field-full">
             <label>延期截止日（可选）</label>
             <input name="extend_to" type="date" value="{{ quota.extend_to or '' }}">
           </div>
           <div class="field">
             <label>延期后天数上限（留空不缩减）</label>
             <input name="extend_max_days" type="number" step="0.5" min="0.5" value="{{ quota.extend_max_days if quota.extend_max_days is not none else '' }}">
+          </div>
+          <div class="field">
+            <label>到期提前提醒天数（默认 45 天，0 关闭）</label>
+            <input name="remind_days_before" type="number" min="0" max="365" value="{{ quota.remind_days_before if quota.remind_days_before is not none else '' }}" placeholder="默认 45">
           </div>
           <div class="field">
             <label>备注</label>
@@ -93,13 +102,13 @@
   <div class="section-title">关联休假记录（{{ records|length }}）</div>
   {% if records %}
   {% for r in records %}
-  <div class="card card-tight record-card">
+  <div class="card card-tight record-card" {% if r.status == 'cancelled' %}style="opacity: 0.72;"{% endif %}>
     <div class="record-stripe" style="background: {{ quota.type_color }};"></div>
     <div class="row-between">
       <div class="tnum" style="font-weight: 600;">
         {{ r.start_date }}{% if r.end_date != r.start_date %} 至 {{ r.end_date }}{% endif %}
       </div>
-      <span class="tag {% if r.display_status == 'planned' %}tag-info{% elif r.display_status == 'ongoing' %}tag-ok{% elif r.display_status == 'cancelled' %}tag-danger{% endif %}">
+      <span class="tag tag-status-{{ r.display_status }}">
         {{ r.display_status|status_label }}
       </span>
     </div>
@@ -111,14 +120,20 @@
       <span>{{ "占 1 次拆分" if r.counts_split else "不计拆分" }}</span>
       {% if r.remark %}<span>{{ r.remark }}</span>{% endif %}
     </div>
-    {% if r.status == 'active' %}
     <div class="row-wrap" style="margin-top: 8px;">
+      {% if r.status == 'active' %}
       <a href="/records/{{ r.id }}/edit" class="btn btn-xs">编辑</a>
       <form method="post" action="/records/{{ r.id }}/cancel" style="margin:0;" onsubmit="return confirm('确认取消本次休假并释放额度？');">
+        <input type="hidden" name="next_url" value="/quotas/{{ quota.id }}">
         <button type="submit" class="btn btn-xs btn-danger">取消休假</button>
       </form>
+      {% else %}
+      <form method="post" action="/records/{{ r.id }}/delete" style="margin:0;" onsubmit="return confirm('确认彻底删除该条已取消记录？');">
+        <input type="hidden" name="next_url" value="/quotas/{{ quota.id }}">
+        <button type="submit" class="btn btn-xs btn-danger">彻底删除</button>
+      </form>
+      {% endif %}
     </div>
-    {% endif %}
   </div>
   {% endfor %}
   {% else %}

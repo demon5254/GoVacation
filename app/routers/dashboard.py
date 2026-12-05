@@ -72,7 +72,7 @@ def quota_detail_page(
     user = require_user(request, conn)
     quota = conn.execute(
         """
-        SELECT q.*, t.name AS type_name, t.color AS type_color, t.min_unit, t.count_mode, t.quota_mode
+        SELECT q.*, t.name AS type_name, t.color AS type_color, t.min_unit, t.count_mode, t.quota_mode, t.remind_days_before
         FROM leave_quotas q
         JOIN leave_types t ON t.id = q.type_id
         WHERE q.id = ? AND q.user_id = ?
@@ -184,8 +184,10 @@ def accrual_detail_page(
 def accrual_add_batch(
     request: Request,
     type_id: int,
-    total_days: str = Form(...),
-    valid_from: str = Form(...),
+    total_days: str = Form("1"),
+    valid_from: str = Form(""),
+    valid_from_dates: str = Form(""),
+    valid_months: str = Form(""),
     valid_to: str = Form(""),
     note: str = Form(""),
     next_url: str = Form(""),
@@ -204,37 +206,81 @@ def accrual_add_batch(
         days_val = round(float(total_days), 1)
         if days_val <= 0 or (days_val * 2) % 1 != 0:
             raise ValueError("天数须为大于 0 且为 0.5 的整数倍")
-        earned_date = date.fromisoformat(valid_from.strip())
     except ValueError as exc:
         return RedirectResponse(f"{fallback}?err={quote(f'参数错误：{exc}')}", status_code=303)
 
-    v_to_str = valid_to.strip() or None
-    if v_to_str:
+    # 支持多选获得日（valid_from_dates，逗号分隔）并向下兼容单日 valid_from
+    raw_dates = []
+    if valid_from_dates.strip():
+        raw_dates.extend(part.strip() for part in valid_from_dates.split(",") if part.strip())
+    elif valid_from.strip():
+        raw_dates.append(valid_from.strip())
+
+    earned_dates = []
+    seen_dates = set()
+    for ds in raw_dates:
         try:
-            exp_date = date.fromisoformat(v_to_str)
-            if exp_date < earned_date:
-                return RedirectResponse(f"{fallback}?err={quote('失效日期不能早于获得日')}", status_code=303)
+            d_obj = date.fromisoformat(ds)
+        except ValueError:
+            return RedirectResponse(f"{fallback}?err={quote(f'获得日格式无效：{ds}')}", status_code=303)
+        iso = d_obj.isoformat()
+        if iso not in seen_dates:
+            seen_dates.add(iso)
+            earned_dates.append(d_obj)
+
+    if not earned_dates:
+        return RedirectResponse(f"{fallback}?err={quote('请至少选择一个获得日')}", status_code=303)
+
+    # 过期时效（月数）：按每个获得日分别自动计算失效日期；留空表示永不过期
+    months_val = None
+    if valid_months.strip():
+        try:
+            months_val = int(valid_months.strip())
+            if months_val <= 0 or months_val > 120:
+                raise ValueError("过期时效需为 1-120 的正整数月")
+        except ValueError as exc:
+            return RedirectResponse(f"{fallback}?err={quote(f'参数错误：{exc}')}", status_code=303)
+
+    legacy_valid_to = valid_to.strip() or None
+    if months_val is None and legacy_valid_to:
+        try:
+            exp_date = date.fromisoformat(legacy_valid_to)
+            for ed in earned_dates:
+                if exp_date < ed:
+                    return RedirectResponse(f"{fallback}?err={quote('失效日期不能早于获得日')}", status_code=303)
         except ValueError:
             return RedirectResponse(f"{fallback}?err={quote('失效日期格式无效')}", status_code=303)
 
-    label = f"获得于 {earned_date.isoformat()}"
-    conn.execute(
-        """
-        INSERT INTO leave_quotas (
-            user_id, type_id, period_label, total_days, max_splits,
-            valid_from, valid_to, note
+    for earned_date in earned_dates:
+        if months_val is not None:
+            v_to_str = add_months(earned_date, months_val).isoformat()
+        else:
+            v_to_str = legacy_valid_to
+        label = f"获得于 {earned_date.isoformat()}"
+        conn.execute(
+            """
+            INSERT INTO leave_quotas (
+                user_id, type_id, period_label, total_days, max_splits,
+                valid_from, valid_to, note
+            )
+            VALUES (?, ?, ?, ?, NULL, ?, ?, ?)
+            """,
+            (user["id"], type_id, label, days_val, earned_date.isoformat(), v_to_str, note.strip()),
         )
-        VALUES (?, ?, ?, ?, NULL, ?, ?, ?)
-        """,
-        (user["id"], type_id, label, days_val, earned_date.isoformat(), v_to_str, note.strip()),
-    )
+
     try:
         recalculate_accrual_allocations(conn, user["id"], type_id)
     except LeaveValidationError:
         pass
 
     type_name = lt["name"]
-    return RedirectResponse(f"{fallback}?msg={quote(f'已新增 {type_name} {total_days} 天')}", status_code=303)
+    total_added = round(days_val * len(earned_dates), 1)
+    total_added_txt = str(int(total_added)) if float(total_added).is_integer() else f"{total_added:.1f}"
+    if len(earned_dates) == 1:
+        msg = f"已新增 {type_name} {total_added_txt} 天"
+    else:
+        msg = f"已新增 {len(earned_dates)} 笔 {type_name}（共 {total_added_txt} 天）"
+    return RedirectResponse(f"{fallback}?msg={quote(msg)}", status_code=303)
 
 
 @router.post("/accrual/{type_id}/batches/{quota_id}/delete")

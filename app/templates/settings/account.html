@@ -2,32 +2,42 @@
 {% block content %}
 <div class="stack">
   <section class="card">
-    <div style="font-size: 15px; font-weight: 600; margin-bottom: 4px;">当前账号</div>
-    <div style="font-size: 13px; color: var(--ink-secondary);">
-      用户名：<strong>{{ user.username }}</strong>
-      {% if user.display_name and user.display_name != user.username %}
-      （{{ user.display_name }}）
-      {% endif %}
-    </div>
+    <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">账户信息</div>
+    <form method="post" action="/settings/account/profile" class="stack">
+      <div class="form-grid">
+        <div class="field">
+          <label>账户（登录凭证，不可修改）</label>
+          <input type="text" value="{{ user.username }}" disabled style="background: var(--surface-subtle); color: var(--ink-secondary);">
+        </div>
+        <div class="field">
+          <label for="profile-display-name">用户名</label>
+          <input id="profile-display-name" name="display_name" type="text" maxlength="32" value="{{ user.display_name or user.username }}" placeholder="输入您的用户名" required>
+        </div>
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primary btn-sm">保存用户名</button>
+      </div>
+    </form>
   </section>
 
   <section class="card">
     <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">修改登录密码</div>
-    <form method="post" action="/settings/account/password" class="stack">
+    <form id="change-password-form" method="post" action="/settings/account/password" class="stack">
       <div class="field">
-        <label>当前密码</label>
-        <input name="old_password" type="password" required>
+        <label for="old-pwd-input">当前密码</label>
+        <input id="old-pwd-input" name="old_password" type="password" required>
       </div>
       <div class="field">
-        <label>新密码（至少 6 位）</label>
-        <input name="new_password" type="password" minlength="6" required>
+        <label for="new-pwd-input">新密码（至少 6 位）</label>
+        <input id="new-pwd-input" name="new_password" type="password" minlength="6" required>
       </div>
       <div class="field">
-        <label>确认新密码</label>
-        <input name="confirm_password" type="password" minlength="6" required>
+        <label for="confirm-pwd-input">确认新密码</label>
+        <input id="confirm-pwd-input" name="confirm_password" type="password" minlength="6" required>
       </div>
+      <div id="pwd-inline-error" class="banner banner-danger" style="display: none;"></div>
       <div>
-        <button type="submit" class="btn btn-primary btn-sm">更新密码</button>
+        <button id="btn-open-pwd-confirm" type="button" class="btn btn-primary btn-sm">更新密码</button>
       </div>
     </form>
   </section>
@@ -43,4 +53,72 @@
     </div>
   </section>
 </div>
+
+<!-- 更新密码二次确认弹窗 -->
+<div id="modal-confirm-password-update" class="modal-backdrop">
+  <div class="modal-box">
+    <h3 class="modal-title">确认更新密码</h3>
+    <div class="modal-body">
+      确定要修改账户 <strong>{{ user.username }}</strong> 的登录密码吗？修改后下次请使用新密码登录。
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" data-close-modal>取消</button>
+      <button id="btn-confirm-pwd-submit" type="button" class="btn btn-primary btn-sm">确认更新</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const form = document.getElementById("change-password-form");
+  const openBtn = document.getElementById("btn-open-pwd-confirm");
+  const confirmBtn = document.getElementById("btn-confirm-pwd-submit");
+  const modal = document.getElementById("modal-confirm-password-update");
+  const newPwd = document.getElementById("new-pwd-input");
+  const confirmPwd = document.getElementById("confirm-pwd-input");
+  const inlineErr = document.getElementById("pwd-inline-error");
+
+  function showInlineErr(msg) {
+    if (!inlineErr) return;
+    if (!msg) {
+      inlineErr.style.display = "none";
+      inlineErr.textContent = "";
+    } else {
+      inlineErr.style.display = "flex";
+      inlineErr.textContent = msg;
+    }
+  }
+
+  function requestConfirm() {
+    showInlineErr("");
+    if (!form.reportValidity()) return;
+    if (newPwd.value !== confirmPwd.value) {
+      showInlineErr("两次输入的新密码不一致，请重新确认。");
+      confirmPwd.focus();
+      return;
+    }
+    if (modal) modal.classList.add("open");
+  }
+
+  if (openBtn) {
+    openBtn.addEventListener("click", requestConfirm);
+  }
+  if (form) {
+    form.addEventListener("submit", function (e) {
+      if (form.dataset.confirmed === "1") return;
+      e.preventDefault();
+      requestConfirm();
+    });
+  }
+  if (confirmBtn) {
+    confirmBtn.addEventListener("click", function () {
+      if (modal) modal.classList.remove("open");
+      form.dataset.confirmed = "1";
+      form.submit();
+    });
+  }
+})();
+</script>
 {% endblock %}

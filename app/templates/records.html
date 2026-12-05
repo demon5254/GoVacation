@@ -3,7 +3,7 @@
 <div class="stack">
   <!-- 筛选条 -->
   <form method="get" action="/records" class="card card-tight">
-    <div class="form-grid" style="grid-template-columns: 1fr 1fr 1fr;">
+    <div class="filter-grid-3">
       <div class="field">
         <label>年份</label>
         <select name="year" onchange="this.form.submit()">
@@ -47,7 +47,7 @@
         <span class="tag">{{ r.period_label }}</span>
         {% endif %}
       </div>
-      <span class="tag {% if r.display_status == 'planned' %}tag-info{% elif r.display_status == 'ongoing' %}tag-ok{% elif r.display_status == 'cancelled' %}tag-danger{% endif %}">
+      <span class="tag tag-status-{{ r.display_status }}">
         {{ r.display_status|status_label }}
       </span>
     </div>

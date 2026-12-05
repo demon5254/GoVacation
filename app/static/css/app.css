@@ -244,6 +244,8 @@ button, input, select, textarea {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .row-between {
@@ -266,6 +268,8 @@ button, input, select, textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 14px 16px;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .card-tight {
@@ -457,6 +461,31 @@ button, input, select, textarea {
   color: var(--ok);
 }
 
+/* 休假记录四种状态专属色：计划中(蓝) / 休假中(绿) / 已休(紫) / 已取消(红) */
+.tag-status-planned {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.tag-status-ongoing {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #047857;
+}
+
+.tag-status-taken {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+  color: #6d28d9;
+}
+
+.tag-status-cancelled {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #dc2626;
+}
+
 .color-dot {
   width: 9px;
   height: 9px;
@@ -554,14 +583,36 @@ button, input, select, textarea {
 /* ---------- 表单控件 ---------- */
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 520px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.filter-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.field-full,
+.field:has(input[type="date"]) {
+  grid-column: 1 / -1;
 }
 
 .field label {
@@ -577,6 +628,8 @@ button, input, select, textarea {
 .field select,
 .field textarea {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 38px;
   padding: 7px 10px;
   border: 1px solid var(--border-strong);
@@ -584,6 +637,20 @@ button, input, select, textarea {
   background: var(--surface);
   outline: none;
   transition: border-color 0.15s;
+}
+
+.field input[type="date"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 38px;
+  line-height: 22px;
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .field input:focus,
@@ -746,6 +813,90 @@ button, input, select, textarea {
   height: 368px;
 }
 
+.cal-scroll-viewport.compact-mode {
+  height: 248px;
+}
+
+/* ---------- 浮动提示弹框（10s自动关闭 + 手动×关闭） ---------- */
+.toast-stack {
+  position: fixed;
+  top: calc(var(--header-h) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  width: calc(100% - 24px);
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-box {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  font-size: 13px;
+  line-height: 1.45;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast-box.closing {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.toast-ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.toast-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.toast-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.toast-timer {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.toast-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+
+.toast-close:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -758,37 +909,6 @@ button, input, select, textarea {
   line-height: 1;
   color: var(--accent);
   margin-bottom: 1px;
-}
-
-/* 非当前聚焦月（前后相邻月）灰度显示，仍可点击跨月连选 */
-.cal-other-month {
-  background: #f5f6f8 !important;
-  border-color: #eceff3 !important;
-  filter: grayscale(0.85);
-  opacity: 0.56;
-}
-
-.cal-other-month .cal-day-num,
-.cal-other-month .cal-month-tag,
-.cal-other-month .cal-half-head {
-  color: #8b95a5 !important;
-}
-
-.cal-other-month.selected,
-.cal-other-month.active-day,
-.cal-other-month.has-selected {
-  filter: none;
-  opacity: 0.86;
-}
-
-.cal-cell-full.cal-other-month.selected .cal-day-num,
-.cal-cell-full.cal-other-month.selected .cal-month-tag,
-.cal-cell-full.cal-other-month.selected .cal-badge {
-  color: rgba(255, 255, 255, 0.94) !important;
-}
-
-.cal-cell-full.selected .cal-month-tag {
-  color: rgba(255, 255, 255, 0.92);
 }
 
 /* 节假日多选芯片 */
@@ -995,6 +1115,41 @@ button, input, select, textarea {
   margin-left: auto;
 }
 
+/* 非当前聚焦月（前后相邻月）未选中时灰度显示；选中后取消灰度，与本月保持完全同色高亮 */
+.cal-other-month:not(.selected):not(.has-selected):not(.active-day) {
+  background: #f5f6f8;
+  border-color: #eceff3;
+  filter: grayscale(0.85);
+  opacity: 0.56;
+}
+
+.cal-other-month:not(.selected):not(.has-selected):not(.active-day) .cal-day-num,
+.cal-other-month:not(.selected):not(.has-selected):not(.active-day) .cal-month-tag,
+.cal-other-month:not(.selected):not(.has-selected):not(.active-day) .cal-half-head {
+  color: #8b95a5;
+}
+
+.cal-other-month.selected,
+.cal-other-month.has-selected,
+.cal-other-month.active-day {
+  filter: none;
+  opacity: 1;
+}
+
+.cal-cell-full.selected,
+.cal-cell-full.cal-other-month.selected {
+  color: #ffffff;
+  border-color: transparent;
+  filter: none;
+  opacity: 1;
+}
+
+.cal-cell-full.selected .cal-day-num,
+.cal-cell-full.selected .cal-month-tag,
+.cal-cell-full.selected .cal-badge {
+  color: rgba(255, 255, 255, 0.96);
+}
+
 /* ---------- 吸底结算栏（仅录入页使用） ---------- */
 .sticky-summary {
   position: sticky;
@@ -1030,6 +1185,8 @@ button, input, select, textarea {
 .modal-box {
   width: 100%;
   max-width: 400px;
+  max-height: 90vh;
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1117,6 +1274,11 @@ button, input, select, textarea {
   padding: 32px 16px;
   color: var(--ink-muted);
   font-size: 13px;
+}
+
+details {
+  min-width: 0;
+  max-width: 100%;
 }
 
 details > summary {

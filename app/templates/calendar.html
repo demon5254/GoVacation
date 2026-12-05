@@ -201,7 +201,7 @@
         <div class="record-stripe" style="background:${esc(e.type_color)};"></div>
         <div class="row-between">
           <span style="font-weight:600;">${esc(e.type_name)} · ${esc(e.period_text)}</span>
-          <span class="tag">${esc(e.status_label)}</span>
+          <span class="tag tag-status-${esc(e.status_key)}">${esc(e.status_label)}</span>
         </div>
         <div class="quota-foot tnum" style="margin-top:4px;">
           <span>整次区间 ${esc(e.start_date)} 至 ${esc(e.end_date)}</span>

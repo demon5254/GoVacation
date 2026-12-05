@@ -65,6 +65,7 @@ def _load_calendar_month_data(
             "end_date": r["end_date"],
             "days_used_text": fmt_days(r["days_used"]),
             "remark": r["remark"],
+            "status_key": disp,
             "status_label": STATUS_LABELS.get(disp, disp),
         }
         by_date.setdefault(r["leave_date"], []).append(entry)

@@ -42,6 +42,16 @@ def _parse_opt_int(val: str) -> Optional[int]:
     return v
 
 
+def _parse_opt_nonneg_int(val: str) -> Optional[int]:
+    s = (val or "").strip()
+    if not s:
+        return None
+    v = int(s)
+    if v < 0 or v > 365:
+        raise ValueError("提醒天数须为 0-365 的整数")
+    return v
+
+
 # -------------------- 1. 假期类型管理 --------------------
 
 @router.get("/types", response_class=HTMLResponse)
@@ -88,6 +98,9 @@ def settings_create_type(
     default_extend_max_days: str = Form(""),
     default_valid_months: str = Form(""),
     max_balance_warning: str = Form(""),
+    fixed_remind_days: str = Form(""),
+    accrual_remind_days: str = Form(""),
+    remind_days_before: str = Form(""),
     description: str = Form(""),
     create_current_quota: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
@@ -110,6 +123,12 @@ def settings_create_type(
         d_ext_max = _parse_opt_float(default_extend_max_days) if quota_mode == "fixed" else None
         d_val_m = _parse_opt_int(default_valid_months) if quota_mode == "accrual" else None
         max_warn = _parse_opt_float(max_balance_warning) if quota_mode == "accrual" else None
+        if quota_mode == "fixed":
+            remind_days = _parse_opt_nonneg_int(fixed_remind_days or remind_days_before)
+        elif quota_mode == "accrual":
+            remind_days = _parse_opt_nonneg_int(accrual_remind_days or remind_days_before)
+        else:
+            remind_days = None
     except ValueError as exc:
         return RedirectResponse(f"/settings/types?err={quote(f'参数格式错误：{exc}')}", status_code=303)
 
@@ -124,9 +143,9 @@ def settings_create_type(
         INSERT INTO leave_types (
             user_id, name, color, quota_mode, min_unit, count_mode,
             default_days, default_max_splits, default_extend_months, default_extend_max_days,
-            default_valid_months, max_balance_warning, description
+            default_valid_months, max_balance_warning, remind_days_before, description
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user["id"],
@@ -141,6 +160,7 @@ def settings_create_type(
             d_ext_max,
             d_val_m,
             max_warn,
+            remind_days,
             description.strip(),
         ),
     )
@@ -192,6 +212,7 @@ def settings_update_type(
     default_extend_max_days: str = Form(""),
     default_valid_months: str = Form(""),
     max_balance_warning: str = Form(""),
+    remind_days_before: str = Form(""),
     description: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -219,6 +240,7 @@ def settings_update_type(
         d_ext_max = _parse_opt_float(default_extend_max_days) if quota_mode == "fixed" else None
         d_val_m = _parse_opt_int(default_valid_months) if quota_mode == "accrual" else None
         max_warn = _parse_opt_float(max_balance_warning) if quota_mode == "accrual" else None
+        remind_days = _parse_opt_nonneg_int(remind_days_before) if quota_mode in ("fixed", "accrual") else None
     except ValueError as exc:
         return RedirectResponse(f"/settings/types?err={quote(f'参数格式错误：{exc}')}", status_code=303)
 
@@ -235,7 +257,7 @@ def settings_update_type(
         SET name = ?, color = ?, quota_mode = ?, min_unit = ?, count_mode = ?,
             default_days = ?, default_max_splits = ?, default_extend_months = ?,
             default_extend_max_days = ?, default_valid_months = ?, max_balance_warning = ?,
-            description = ?
+            remind_days_before = ?, description = ?
         WHERE id = ? AND user_id = ?
         """,
         (
@@ -250,6 +272,7 @@ def settings_update_type(
             d_ext_max,
             d_val_m,
             max_warn,
+            remind_days,
             description.strip(),
             type_id,
             user["id"],
@@ -386,6 +409,7 @@ def settings_update_quota(
     valid_to: str = Form(""),
     extend_to: str = Form(""),
     extend_max_days: str = Form(""),
+    remind_days_before: str = Form("__KEEP__"),
     note: str = Form(""),
     next_url: str = Form("/settings/quotas"),
     conn: sqlite3.Connection = Depends(get_db),
@@ -393,7 +417,7 @@ def settings_update_quota(
     user = require_user(request, conn)
     target = next_url if next_url.startswith("/") else "/settings/quotas"
     existing = conn.execute(
-        "SELECT id FROM leave_quotas WHERE id = ? AND user_id = ?", (quota_id, user["id"])
+        "SELECT id, type_id FROM leave_quotas WHERE id = ? AND user_id = ?", (quota_id, user["id"])
     ).fetchone()
     if existing is None:
         return RedirectResponse(f"{target}?err={quote('额度不存在')}", status_code=303)
@@ -414,6 +438,10 @@ def settings_update_quota(
                 raise ValueError("延期截止日期必须晚于原周期截止日期")
         else:
             e_max = None
+        new_remind = None
+        update_remind = remind_days_before != "__KEEP__"
+        if update_remind:
+            new_remind = _parse_opt_nonneg_int(remind_days_before)
     except ValueError as exc:
         return RedirectResponse(f"{target}?err={quote(f'填写有误：{exc}')}", status_code=303)
 
@@ -426,6 +454,11 @@ def settings_update_quota(
         """,
         (period_label.strip(), t_days, m_splits, vf, vt, et, e_max, note.strip(), quota_id, user["id"]),
     )
+    if update_remind:
+        conn.execute(
+            "UPDATE leave_types SET remind_days_before = ? WHERE id = ? AND user_id = ?",
+            (new_remind, existing["type_id"], user["id"]),
+        )
     return RedirectResponse(f"{target}?msg={quote('周期额度已更新')}", status_code=303)
 
 
@@ -649,6 +682,23 @@ def settings_account_page(request: Request, conn: sqlite3.Connection = Depends(g
             "err": request.query_params.get("err", ""),
         },
     )
+
+
+@router.post("/account/profile")
+def settings_update_profile(
+    request: Request,
+    display_name: str = Form(...),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    user = require_user(request, conn)
+    clean_name = display_name.strip()
+    if not clean_name:
+        return RedirectResponse(f"/settings/account?err={quote('用户名不能为空')}", status_code=303)
+    if len(clean_name) > 32:
+        return RedirectResponse(f"/settings/account?err={quote('用户名长度不能超过 32 个字符')}", status_code=303)
+
+    conn.execute("UPDATE users SET display_name = ? WHERE id = ?", (clean_name, user["id"]))
+    return RedirectResponse(f"/settings/account?msg={quote('用户名已更新')}", status_code=303)
 
 
 @router.post("/account/password")

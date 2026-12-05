@@ -1,4 +1,9 @@
 {% extends "base.html" %}
+
+{% block topbar_right %}
+<a href="/" class="btn btn-sm" onclick="if(document.referrer && document.referrer.indexOf(location.host)!==-1){history.back();return false;}">返回</a>
+{% endblock %}
+
 {% block content %}
 <div class="stack">
   <div class="card" {% if stats.over_cap %}style="border-color: var(--danger-border);"{% endif %}>
@@ -43,36 +48,57 @@
     </div>
   </div>
 
-  <!-- + 加补休 表单（明确使用“获得日”） -->
+  <!-- + 加补休 表单（支持获得日多选 + 过期时效按月自动计算） -->
   <section class="card">
     <div style="font-size: 14px; font-weight: 600; margin-bottom: 10px;">+ 加补休</div>
-    <form method="post" action="/accrual/{{ leave_type.id }}/add" class="stack">
+    <form method="post" action="/accrual/{{ leave_type.id }}/add" class="stack" data-accrual-multi-form data-today="{{ today }}">
       <input type="hidden" name="next_url" value="/accrual/{{ leave_type.id }}">
+      <input type="hidden" name="valid_from_dates" value="{{ today }}" data-accrual-dates-input>
       <div class="form-grid">
         <div class="field">
-          <label>获得天数</label>
-          <input name="total_days" type="number" step="{{ leave_type.min_unit }}" min="{{ leave_type.min_unit }}" placeholder="如 1 或 0.5" required>
+          <label>每个获得日天数</label>
+          <input name="total_days" type="number" step="{{ leave_type.min_unit }}" min="{{ leave_type.min_unit }}" value="1" placeholder="如 1 或 0.5" required data-accrual-days-input>
         </div>
         <div class="field">
-          <label>获得日</label>
-          <input name="valid_from" type="date" value="{{ today }}" required
-                 data-accrual-earned
-                 data-default-months="{{ leave_type.default_valid_months or '' }}"
-                 data-expiry-target="accrual-exp-input">
+          <label>过期时效（月，留空永不过期）</label>
+          <input name="valid_months" type="number" min="1" max="120" value="{{ leave_type.default_valid_months or '' }}" placeholder="如 3（按获得日推算）" data-accrual-months-input>
         </div>
       </div>
-      <div class="form-grid">
-        <div class="field">
-          <label>到期清除日（留空永不过期）</label>
-          <input id="accrual-exp-input" name="valid_to" type="date" value="{{ default_valid_to }}">
+
+      <div class="field">
+        <label>获得日（点击可多选，支持上下滑动跨月）</label>
+        <div style="border: 1px solid var(--border); border-radius: 10px; padding: 8px;">
+          <div class="cal-header" style="margin-bottom: 6px;">
+            <button type="button" class="btn btn-xs" data-cal-prev>上月</button>
+            <button type="button" class="cal-month-trigger tnum" aria-expanded="false" data-cal-month-btn>
+              <span data-cal-month-text>{{ today[:4] }}年</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <button type="button" class="btn btn-xs" data-cal-next>下月</button>
+          </div>
+          <div class="month-picker-panel" data-cal-month-picker></div>
+          <div class="cal-weekdays">
+            <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+          </div>
+          <div class="cal-scroll-viewport compact-mode" data-cal-viewport>
+            <div class="cal-grid" data-cal-grid></div>
+          </div>
+          <div class="row-between" style="margin-top: 8px;">
+            <span class="tnum" style="font-size: 11px; color: var(--ink-secondary);" data-accrual-summary>已选 1 个获得日</span>
+            <button type="button" class="btn btn-xs" data-accrual-clear>清空</button>
+          </div>
+          <div class="selected-date-chips" data-accrual-chips></div>
         </div>
-        <div class="field">
-          <label>备注（选填）</label>
-          <input name="note" type="text" placeholder="如：10月1日-3日加班">
-        </div>
+      </div>
+
+      <div class="field">
+        <label>备注（选填）</label>
+        <input name="note" type="text" placeholder="如：10月1日-3日加班">
       </div>
       <div>
-        <button type="submit" class="btn btn-primary btn-sm">添加补休</button>
+        <button type="submit" class="btn btn-primary btn-sm" data-accrual-submit>添加补休</button>
       </div>
     </form>
   </section>
@@ -118,16 +144,30 @@
   {% if records %}
   <div class="section-title">补休使用记录</div>
   {% for r in records %}
-  <div class="card card-tight record-card">
+  <div class="card card-tight record-card" {% if r.status == 'cancelled' %}style="opacity: 0.72;"{% endif %}>
     <div class="record-stripe" style="background: {{ leave_type.color }};"></div>
     <div class="row-between">
       <span class="tnum" style="font-weight: 600;">{{ r.start_date }}{% if r.end_date != r.start_date %} 至 {{ r.end_date }}{% endif %}</span>
-      <span class="tag">{{ r.display_status|status_label }}</span>
+      <span class="tag tag-status-{{ r.display_status }}">{{ r.display_status|status_label }}</span>
     </div>
     <div class="quota-foot tnum">
       <span>实休 {{ r.days_used|fmt_days }} 天</span>
       {% if r.excluded_count > 0 %}<span>已剔除 {{ r.excluded_count }} 天</span>{% endif %}
       {% if r.remark %}<span>{{ r.remark }}</span>{% endif %}
+    </div>
+    <div class="row-wrap" style="margin-top: 8px;">
+      {% if r.status == 'active' %}
+      <a href="/records/{{ r.id }}/edit" class="btn btn-xs">编辑</a>
+      <form method="post" action="/records/{{ r.id }}/cancel" style="margin:0;" onsubmit="return confirm('确认取消本次休假并释放补休额度？');">
+        <input type="hidden" name="next_url" value="/accrual/{{ leave_type.id }}">
+        <button type="submit" class="btn btn-xs btn-danger">取消休假</button>
+      </form>
+      {% else %}
+      <form method="post" action="/records/{{ r.id }}/delete" style="margin:0;" onsubmit="return confirm('确认彻底删除该条已取消记录？');">
+        <input type="hidden" name="next_url" value="/accrual/{{ leave_type.id }}">
+        <button type="submit" class="btn btn-xs btn-danger">彻底删除</button>
+      </form>
+      {% endif %}
     </div>
   </div>
   {% endfor %}

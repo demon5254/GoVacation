@@ -170,39 +170,59 @@
     </a>
   </div>
 
-  <!-- 快捷 +加补休 弹窗（提示文字：获得日） -->
+  <!-- 快捷 +加补休 弹窗（支持获得日多选 + 过期时效按月自动计算） -->
   <div id="modal-add-accrual-{{ t.id }}" class="modal-backdrop">
     <div class="modal-box">
       <h3 class="modal-title">新增 {{ t.name }}</h3>
-      <form method="post" action="/accrual/{{ t.id }}/add" class="stack">
+      <form method="post" action="/accrual/{{ t.id }}/add" class="stack" data-accrual-multi-form data-today="{{ today }}">
         <input type="hidden" name="next_url" value="/">
+        <input type="hidden" name="valid_from_dates" value="{{ today }}" data-accrual-dates-input>
         <div class="form-grid">
           <div class="field">
-            <label>获得天数</label>
-            <input name="total_days" type="number" step="{{ t.min_unit }}" min="{{ t.min_unit }}" placeholder="如 1 或 0.5" required>
+            <label>每个获得日天数</label>
+            <input name="total_days" type="number" step="{{ t.min_unit }}" min="{{ t.min_unit }}" value="1" placeholder="如 1 或 0.5" required data-accrual-days-input>
           </div>
           <div class="field">
-            <label>获得日</label>
-            <input name="valid_from" type="date" value="{{ today }}" required
-                   data-accrual-earned
-                   data-default-months="{{ t.default_valid_months or '' }}"
-                   data-expiry-target="exp-dash-{{ t.id }}">
+            <label>过期时效（月，留空永不过期）</label>
+            <input name="valid_months" type="number" min="1" max="120" value="{{ t.default_valid_months or '' }}" placeholder="如 3（按获得日推算）" data-accrual-months-input>
           </div>
         </div>
+
         <div class="field">
-          <label>到期清除日（留空表示永不过期）</label>
-          <input id="exp-dash-{{ t.id }}" name="valid_to" type="date" value="">
-          {% if t.default_valid_months %}
-          <span class="field-hint">修改获得日将自动按 {{ t.default_valid_months }} 个月推算到期日，也可手动微调</span>
-          {% endif %}
+          <label>获得日（点击可多选，支持上下滑动跨月）</label>
+          <div style="border: 1px solid var(--border); border-radius: 10px; padding: 8px;">
+            <div class="cal-header" style="margin-bottom: 6px;">
+              <button type="button" class="btn btn-xs" data-cal-prev>上月</button>
+              <button type="button" class="cal-month-trigger tnum" aria-expanded="false" data-cal-month-btn>
+                <span data-cal-month-text>{{ cur_year }}年</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <button type="button" class="btn btn-xs" data-cal-next>下月</button>
+            </div>
+            <div class="month-picker-panel" data-cal-month-picker></div>
+            <div class="cal-weekdays">
+              <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+            </div>
+            <div class="cal-scroll-viewport compact-mode" data-cal-viewport>
+              <div class="cal-grid" data-cal-grid></div>
+            </div>
+            <div class="row-between" style="margin-top: 8px;">
+              <span class="tnum" style="font-size: 11px; color: var(--ink-secondary);" data-accrual-summary>已选 1 个获得日</span>
+              <button type="button" class="btn btn-xs" data-accrual-clear>清空</button>
+            </div>
+            <div class="selected-date-chips" data-accrual-chips></div>
+          </div>
         </div>
+
         <div class="field">
           <label>备注（选填）</label>
           <input name="note" type="text" placeholder="如：国庆值班、周末发布">
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-sm" data-close-modal>取消</button>
-          <button type="submit" class="btn btn-primary btn-sm">确认添加</button>
+          <button type="submit" class="btn btn-primary btn-sm" data-accrual-submit>确认添加</button>
         </div>
       </form>
     </div>
@@ -242,13 +262,4 @@
 </div>
 {% endblock %}
 
-{% block scripts %}
-<script>
-  // 初始化首页补休弹窗的默认到期日
-  document.querySelectorAll("[data-accrual-earned]").forEach(function (el) {
-    if (el.getAttribute("data-default-months")) {
-      el.dispatchEvent(new Event("change"));
-    }
-  });
-</script>
-{% endblock %}
+{% block scripts %}{% endblock %}

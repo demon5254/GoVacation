@@ -138,8 +138,109 @@ def test_admin_and_normal_user_end_to_end_flows(client: TestClient):
 
     home2 = client.get("/")
     assert "获得日" in home2.text
+    assert "过期时效" in home2.text
 
-    # 7. 节假日设置支持多选日期批量保存
+    # 6.1 多选获得日 + 按月过期时效自动计算每个补休的失效日期
+    with database.db_session() as conn:
+        acc_type = conn.execute("SELECT id FROM leave_types WHERE name = '补休假'").fetchone()
+        assert acc_type is not None
+        acc_type_id = acc_type["id"]
+    res_add_multi = client.post(
+        f"/accrual/{acc_type_id}/add",
+        data={
+            "total_days": "1",
+            "valid_from_dates": "2026-10-01,2026-10-02",
+            "valid_months": "3",
+            "note": "国庆加班",
+            "next_url": f"/accrual/{acc_type_id}",
+        },
+        follow_redirects=True,
+    )
+    assert res_add_multi.status_code == 200
+    assert "2027-01-01" in res_add_multi.text
+    assert "2027-01-02" in res_add_multi.text
+    assert 'data-auto-toast="10"' in res_add_multi.text
+    assert "返回" in res_add_multi.text
+
+    # 6.1.1 用补休请 1 天假，再直接在补休明细页取消休假，校验返回原页且展示彩色状态标签
+    res_rec = client.post(
+        "/records",
+        json={
+            "type_id": acc_type_id,
+            "quota_id": None,
+            "days": [{"date": "2026-12-15", "period": "FULL"}],
+            "counts_split": True,
+            "remark": "补休测试",
+        },
+    )
+    assert res_rec.status_code == 200 and res_rec.json()["ok"] is True
+    rec_id = res_rec.json()["record_id"]
+    acc_detail = client.get(f"/accrual/{acc_type_id}")
+    assert acc_detail.status_code == 200
+    assert "取消休假" in acc_detail.text
+    assert "tag-status-planned" in acc_detail.text
+
+    res_cancel = client.post(
+        f"/records/{rec_id}/cancel",
+        data={"next_url": f"/accrual/{acc_type_id}"},
+        follow_redirects=False,
+    )
+    assert res_cancel.status_code == 303
+    assert res_cancel.headers["location"].startswith(f"/accrual/{acc_type_id}?")
+    acc_after_cancel = client.get(f"/accrual/{acc_type_id}")
+    assert "tag-status-cancelled" in acc_after_cancel.text
+
+    # 6.2 固定周期假详情页有返回按钮且支持自定义到期提前提醒天数
+    with database.db_session() as conn:
+        q_row = conn.execute("SELECT id, type_id FROM leave_quotas WHERE period_label LIKE '%年度' LIMIT 1").fetchone()
+        assert q_row is not None
+        qid, annual_tid = q_row["id"], q_row["type_id"]
+    q_detail = client.get(f"/quotas/{qid}")
+    assert q_detail.status_code == 200
+    assert "返回" in q_detail.text
+    assert "到期提前提醒天数" in q_detail.text
+
+    # 关闭年假到期提醒（remind_days_before=0）后，首页不再弹出年假到期预警
+    client.post(
+        f"/settings/quotas/{qid}/update",
+        data={
+            "period_label": "2026年度",
+            "total_days": "5",
+            "max_splits": "2",
+            "valid_from": "2026-01-01",
+            "valid_to": "2026-12-31",
+            "extend_to": "",
+            "extend_max_days": "",
+            "remind_days_before": "0",
+            "note": "",
+            "next_url": f"/quotas/{qid}",
+        },
+    )
+    with database.db_session() as conn:
+        rem_row = conn.execute("SELECT remind_days_before FROM leave_types WHERE id = ?", (annual_tid,)).fetchone()
+        assert rem_row["remind_days_before"] == 0
+
+    # 6.3 账号页面修改“用户名”并校验“账户”/二次改密弹窗文案
+    acc_page = client.get("/settings/account")
+    assert acc_page.status_code == 200
+    assert "账户" in acc_page.text
+    assert "用户名" in acc_page.text
+    assert "modal-confirm-password-update" in acc_page.text
+
+    res_prof = client.post(
+        "/settings/account/profile",
+        data={"display_name": "汤姆猫"},
+        follow_redirects=True,
+    )
+    assert res_prof.status_code == 200
+    assert "汤姆猫" in res_prof.text
+    assert "用户名已更新" in res_prof.text
+
+    # 7. 节假日设置支持滑动连续日历与多选日期批量保存
+    hol_page = client.get("/settings/holidays")
+    assert hol_page.status_code == 200
+    assert "cal-scroll-viewport" in hol_page.text
+
     res_hol = client.post(
         "/settings/holidays/custom",
         data={

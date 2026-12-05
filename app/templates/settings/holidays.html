@@ -15,11 +15,11 @@
     </div>
   </section>
 
-  <!-- 手动微调/自定义放假或补班（支持日历点击多选） -->
+  <!-- 手动微调/自定义放假或补班（上下滑动连续日历 + 点击多选） -->
   <section class="card">
     <div style="font-size: 14px; font-weight: 600; margin-bottom: 4px;">手动添加放假或补班日</div>
     <p style="margin: 0 0 10px; font-size: 12px; color: var(--ink-muted);">
-      在下方日历中点击可多选日期（再次点击取消），可跨月连续选择后统一保存。
+      日历支持上下连续滑动浏览前后月（灰底为相邻月）及点击月份直选，点击日期可多选或取消。
     </p>
     <form id="holiday-custom-form" method="post" action="/settings/holidays/custom" class="stack">
       <input type="hidden" name="year" value="{{ year }}">
@@ -39,7 +39,7 @@
         </div>
       </div>
 
-      <!-- 多选日期日历 -->
+      <!-- 连续滑动多选日期日历 -->
       <div style="border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
         <div class="cal-header" style="margin-bottom: 8px;">
           <button id="hol-prev-btn" type="button" class="btn btn-xs">上月</button>
@@ -57,7 +57,9 @@
         <div class="cal-weekdays">
           <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
         </div>
-        <div id="hol-cal-grid" class="cal-grid"></div>
+        <div id="hol-cal-viewport" class="cal-scroll-viewport">
+          <div id="hol-cal-grid" class="cal-grid"></div>
+        </div>
 
         <div class="row-between" style="margin-top: 10px;">
           <span id="hol-selected-count" class="tnum" style="font-size: 12px; color: var(--ink-secondary);">已选 0 天</span>
@@ -105,16 +107,6 @@
 <script>
 (function () {
   const overrides = {{ overrides_json|safe }};
-  let curYear = {{ year }};
-  let curMonth = {{ init_month }};
-  const selectedDates = new Set();
-
-  const monthBtn = document.getElementById("hol-month-label");
-  const monthTextEl = document.getElementById("hol-month-text");
-  const monthPickerPanel = document.getElementById("hol-month-picker");
-  const prevBtn = document.getElementById("hol-prev-btn");
-  const nextBtn = document.getElementById("hol-next-btn");
-  const gridEl = document.getElementById("hol-cal-grid");
   const countEl = document.getElementById("hol-selected-count");
   const chipsEl = document.getElementById("hol-selected-chips");
   const clearBtn = document.getElementById("hol-clear-btn");
@@ -122,20 +114,9 @@
   const submitBtn = document.getElementById("hol-submit-btn");
   const dayTypeSelect = document.getElementById("holiday-day-type");
 
-  function pad(n) {
-    return String(n).padStart(2, "0");
-  }
+  let calApi = null;
 
-  function isoDate(y, m, d) {
-    return `${y}-${pad(m)}-${pad(d)}`;
-  }
-
-  function getAccentColor() {
-    return dayTypeSelect && dayTypeSelect.value === "workday" ? "#d97706" : "#059669";
-  }
-
-  function syncSelectionUI() {
-    const sorted = Array.from(selectedDates).sort();
+  function syncSelectionUI(sorted) {
     hiddenInput.value = sorted.join(",");
     countEl.textContent = `已选 ${sorted.length} 天`;
     submitBtn.disabled = sorted.length === 0;
@@ -147,108 +128,39 @@
       chip.className = "date-chip tnum";
       chip.innerHTML = `${ds} <button type="button" aria-label="移除 ${ds}">×</button>`;
       chip.querySelector("button").addEventListener("click", () => {
-        selectedDates.delete(ds);
-        renderCalendar();
-        syncSelectionUI();
+        if (calApi) calApi.removeDate(ds);
       });
       chipsEl.appendChild(chip);
     });
   }
 
-  function renderCalendar() {
-    monthTextEl.textContent = `${curYear}年${curMonth}月`;
-    gridEl.innerHTML = "";
-
-    const firstDay = new Date(curYear, curMonth - 1, 1);
-    const startOffset = (firstDay.getDay() + 6) % 7;
-    const daysInMonth = new Date(curYear, curMonth, 0).getDate();
-    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
-
-    const startDate = new Date(firstDay);
-    startDate.setDate(startDate.getDate() - startOffset);
-    const accent = getAccentColor();
-
-    for (let i = 0; i < totalCells; i++) {
-      const dt = new Date(startDate);
-      dt.setDate(startDate.getDate() + i);
-      const y = dt.getFullYear();
-      const m = dt.getMonth() + 1;
-      const d = dt.getDate();
-      const ds = isoDate(y, m, d);
-      const isOther = y !== curYear || m !== curMonth;
-      const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
-      const hol = overrides[ds] || null;
-      const isSelected = selectedDates.has(ds);
-
-      const cell = document.createElement("div");
-      cell.className = "cal-cell-full";
-      cell.style.minHeight = "44px";
-      if (isOther) cell.classList.add("cal-other-month");
-      if (isWeekend) cell.classList.add("weekend");
-      if (isSelected) {
-        cell.classList.add("selected");
-        cell.style.background = accent;
-      }
-
-      const badgeHtml = hol
-        ? `<span class="cal-badge ${hol.day_type === "holiday" ? "cal-badge-hol" : "cal-badge-work"}">${
-            hol.day_type === "holiday" ? "休" : "班"
-          }</span>`
-        : "";
-      cell.innerHTML = `<span class="cal-day-num tnum">${d}</span>${badgeHtml}`;
-      cell.addEventListener("click", () => {
-        if (selectedDates.has(ds)) selectedDates.delete(ds);
-        else selectedDates.add(ds);
-        renderCalendar();
-        syncSelectionUI();
-      });
-      gridEl.appendChild(cell);
-    }
-  }
-
-  prevBtn.addEventListener("click", () => {
-    curMonth -= 1;
-    if (curMonth < 1) {
-      curMonth = 12;
-      curYear -= 1;
-    }
-    renderCalendar();
+  calApi = window.initScrollMultiCalendar({
+    viewportEl: document.getElementById("hol-cal-viewport"),
+    gridEl: document.getElementById("hol-cal-grid"),
+    monthBtn: document.getElementById("hol-month-label"),
+    monthTextEl: document.getElementById("hol-month-text"),
+    monthPickerPanel: document.getElementById("hol-month-picker"),
+    prevBtn: document.getElementById("hol-prev-btn"),
+    nextBtn: document.getElementById("hol-next-btn"),
+    initYear: {{ year }},
+    initMonth: {{ init_month }},
+    badgesMap: overrides,
+    compact: false,
+    getAccentColor: () => (dayTypeSelect && dayTypeSelect.value === "workday" ? "#d97706" : "#059669"),
+    onChange: syncSelectionUI,
   });
 
-  nextBtn.addEventListener("click", () => {
-    curMonth += 1;
-    if (curMonth > 12) {
-      curMonth = 1;
-      curYear += 1;
-    }
-    renderCalendar();
-  });
-
-  clearBtn.addEventListener("click", () => {
-    selectedDates.clear();
-    renderCalendar();
-    syncSelectionUI();
-  });
-
-  if (dayTypeSelect) {
-    dayTypeSelect.addEventListener("change", renderCalendar);
-  }
-
-  if (window.initMonthPicker && monthBtn && monthPickerPanel) {
-    window.initMonthPicker({
-      triggerEl: monthBtn,
-      panelEl: monthPickerPanel,
-      getYM: () => ({ year: curYear, month: curMonth }),
-      onSelect: (y, m) => {
-        curYear = y;
-        curMonth = m;
-        renderCalendar();
-      },
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      if (calApi) calApi.clear();
     });
   }
 
-  renderCalendar();
-  syncSelectionUI();
+  if (dayTypeSelect) {
+    dayTypeSelect.addEventListener("change", () => {
+      if (calApi) calApi.refreshStyle();
+    });
+  }
 })();
 </script>
 {% endblock %}
