@@ -119,7 +119,7 @@
 
   <!-- 2. 补休 / 调休池卡片 -->
   {% if accrual_cards %}
-  <div class="section-title">灵活补休 / 调休</div>
+  <div class="section-title">补休 / 调休</div>
   {% for item in accrual_cards %}
   {% set t = item.type %}
   {% set s = item.stats %}
@@ -346,7 +346,7 @@
   <div class="card empty-state">
     当前筛选条件下暂无假期额度。
     <div style="margin-top: 12px;">
-      <a href="/settings/types" class="btn btn-sm">去管理假期类型与规则</a>
+      <a href="/settings/types" class="btn btn-sm">去管理假期类型设置</a>
     </div>
   </div>
   {% endif %}

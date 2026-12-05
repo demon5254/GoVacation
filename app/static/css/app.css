@@ -461,7 +461,7 @@ button, input, select, textarea {
   color: var(--ok);
 }
 
-/* 休假记录四种状态专属色：计划中(蓝) / 休假中(绿) / 已休(紫) / 已取消(红) */
+/* 休假记录四种状态专属色：计划中(蓝) / 休假中(橙) / 已休(绿) / 已取消(红) */
 .tag-status-planned {
   background: #eff6ff;
   border-color: #93c5fd;
@@ -469,15 +469,15 @@ button, input, select, textarea {
 }
 
 .tag-status-ongoing {
-  background: #ecfdf5;
-  border-color: #6ee7b7;
-  color: #047857;
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
 }
 
 .tag-status-taken {
-  background: #f5f3ff;
-  border-color: #c4b5fd;
-  color: #6d28d9;
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #047857;
 }
 
 .tag-status-cancelled {

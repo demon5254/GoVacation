@@ -81,7 +81,7 @@ def settings_types_page(request: Request, conn: sqlite3.Connection = Depends(get
         "settings/types.html",
         {
             "user": user,
-            "page_title": "假期类型与规则",
+            "page_title": "假期类型设置",
             "active_nav": "settings_types",
             "types": [dict(t) for t in types],
             "cycle_labels": CYCLE_LABELS,
@@ -350,7 +350,7 @@ def settings_quotas_page(request: Request, conn: sqlite3.Connection = Depends(ge
         "settings/quotas.html",
         {
             "user": user,
-            "page_title": "周期额度管理",
+            "page_title": "每期额度管理",
             "active_nav": "settings_quotas",
             "fixed_types": [dict(t) for t in fixed_types],
             "quotas": [dict(q) for q in quotas],

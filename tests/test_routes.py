@@ -198,7 +198,19 @@ def test_admin_and_normal_user_end_to_end_flows(client: TestClient):
     q_detail = client.get(f"/quotas/{qid}")
     assert q_detail.status_code == 200
     assert "返回" in q_detail.text
+    assert "修改本期" in q_detail.text
+    assert "modal-edit-quota" in q_detail.text
     assert "到期提前提醒天数" in q_detail.text
+
+    t_page = client.get("/settings/types")
+    assert t_page.status_code == 200
+    assert "假期类型设置" in t_page.text
+    assert "modal-create-type" in t_page.text
+
+    q_page = client.get("/settings/quotas")
+    assert q_page.status_code == 200
+    assert "每期额度管理" in q_page.text
+    assert "modal-create-quota" in q_page.text
 
     # 关闭年假到期提醒（remind_days_before=0）后，首页不再弹出年假到期预警
     client.post(

@@ -18,9 +18,12 @@
         <span class="tag">已过期</span>
         {% endif %}
       </div>
-      {% if stats.phase != 'expired' %}
-      <a href="/records/new?quota_id={{ quota.id }}" class="btn btn-primary btn-xs">使用该额度记假</a>
-      {% endif %}
+      <div class="row-wrap" style="gap: 6px; flex-shrink: 0;">
+        <button type="button" class="btn btn-xs" data-open-modal="modal-edit-quota">修改本期</button>
+        {% if stats.phase != 'expired' %}
+        <a href="/records/new?quota_id={{ quota.id }}" class="btn btn-primary btn-xs">使用该额度记假</a>
+        {% endif %}
+      </div>
     </div>
 
     <div class="quota-metric-row">
@@ -49,54 +52,6 @@
       <span>延期至 {{ stats.extend_to }}（上限 {{ stats.extend_max_days|fmt_days if stats.extend_max_days is not none else '不缩减' }}）</span>
       {% endif %}
     </div>
-
-    <details style="margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px;">
-      <summary>调整该周期额度与延期规则</summary>
-      <form method="post" action="/settings/quotas/{{ quota.id }}/update" class="stack" style="margin-top: 10px;">
-        <input type="hidden" name="next_url" value="/quotas/{{ quota.id }}">
-        <div class="form-grid">
-          <div class="field">
-            <label>周期标签</label>
-            <input name="period_label" type="text" value="{{ quota.period_label }}" required>
-          </div>
-          <div class="field">
-            <label>总天数（留空不限）</label>
-            <input name="total_days" type="number" step="0.5" min="0.5" value="{{ quota.total_days if quota.total_days is not none else '' }}">
-          </div>
-          <div class="field">
-            <label>最多可分次数（留空不限）</label>
-            <input name="max_splits" type="number" min="1" value="{{ quota.max_splits if quota.max_splits is not none else '' }}">
-          </div>
-          <div class="field field-full">
-            <label>生效日期</label>
-            <input name="valid_from" type="date" value="{{ quota.valid_from }}" required>
-          </div>
-          <div class="field field-full">
-            <label>原周期截止日</label>
-            <input name="valid_to" type="date" value="{{ quota.valid_to or '' }}">
-          </div>
-          <div class="field field-full">
-            <label>延期截止日（可选）</label>
-            <input name="extend_to" type="date" value="{{ quota.extend_to or '' }}">
-          </div>
-          <div class="field">
-            <label>延期后天数上限（留空不缩减）</label>
-            <input name="extend_max_days" type="number" step="0.5" min="0.5" value="{{ quota.extend_max_days if quota.extend_max_days is not none else '' }}">
-          </div>
-          <div class="field">
-            <label>到期提前提醒天数（默认 45 天，0 关闭）</label>
-            <input name="remind_days_before" type="number" min="0" max="365" value="{{ quota.remind_days_before if quota.remind_days_before is not none else '' }}" placeholder="默认 45">
-          </div>
-          <div class="field">
-            <label>备注</label>
-            <input name="note" type="text" value="{{ quota.note }}">
-          </div>
-        </div>
-        <div>
-          <button type="submit" class="btn btn-primary btn-sm">保存修改</button>
-        </div>
-      </form>
-    </details>
   </div>
 
   <div class="section-title">关联休假记录（{{ records|length }}）</div>
@@ -139,5 +94,58 @@
   {% else %}
   <div class="card empty-state">该周期额度下暂无休假记录。</div>
   {% endif %}
+</div>
+
+<!-- 修改本期弹窗 -->
+<div id="modal-edit-quota" class="modal-backdrop">
+  <div class="modal-box" style="max-width: 440px;">
+    <h3 class="modal-title" style="margin-bottom: 4px;">修改本期 · {{ quota.type_name }}</h3>
+    <div style="font-size: 12px; color: var(--ink-muted); margin-bottom: 12px;">调整当前周期的天数、有效期、延期截止日及到期提醒设置</div>
+    <form method="post" action="/settings/quotas/{{ quota.id }}/update" class="stack">
+      <input type="hidden" name="next_url" value="/quotas/{{ quota.id }}">
+      <div class="form-grid">
+        <div class="field">
+          <label>周期标签</label>
+          <input name="period_label" type="text" value="{{ quota.period_label }}" required>
+        </div>
+        <div class="field">
+          <label>总天数（留空不限）</label>
+          <input name="total_days" type="number" step="0.5" min="0.5" value="{{ quota.total_days if quota.total_days is not none else '' }}">
+        </div>
+        <div class="field">
+          <label>最多可分次数（留空不限）</label>
+          <input name="max_splits" type="number" min="1" value="{{ quota.max_splits if quota.max_splits is not none else '' }}">
+        </div>
+        <div class="field field-full">
+          <label>生效日期</label>
+          <input name="valid_from" type="date" value="{{ quota.valid_from }}" required>
+        </div>
+        <div class="field field-full">
+          <label>原周期截止日</label>
+          <input name="valid_to" type="date" value="{{ quota.valid_to or '' }}">
+        </div>
+        <div class="field field-full">
+          <label>延期截止日（可选）</label>
+          <input name="extend_to" type="date" value="{{ quota.extend_to or '' }}">
+        </div>
+        <div class="field">
+          <label>延期后天数上限（留空不缩减）</label>
+          <input name="extend_max_days" type="number" step="0.5" min="0.5" value="{{ quota.extend_max_days if quota.extend_max_days is not none else '' }}">
+        </div>
+        <div class="field">
+          <label>到期提前提醒天数（默认 45 天，0 关闭）</label>
+          <input name="remind_days_before" type="number" min="0" max="365" value="{{ quota.remind_days_before if quota.remind_days_before is not none else '' }}" placeholder="默认 45">
+        </div>
+        <div class="field field-full">
+          <label>备注</label>
+          <input name="note" type="text" value="{{ quota.note }}">
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" data-close-modal>取消</button>
+        <button type="submit" class="btn btn-primary btn-sm">保存修改</button>
+      </div>
+    </form>
+  </div>
 </div>
 {% endblock %}
