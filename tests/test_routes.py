@@ -213,6 +213,8 @@ def test_admin_and_normal_user_end_to_end_flows(client: TestClient):
     assert q_page.status_code == 200
     assert "每期额度管理" in q_page.text
     assert "modal-create-quota" in q_page.text
+    assert 'data-default-days="5"' in q_page.text
+    assert 'data-cycle-type="year"' in q_page.text
 
     # 关闭年假到期提醒（remind_days_before=0）后，首页不再弹出年假到期预警
     client.post(
@@ -610,5 +612,28 @@ def test_user_and_admin_sqlite_export_and_import_isolation(client: TestClient, t
             "SELECT COUNT(*) FROM leave_quotas WHERE user_id = (SELECT id FROM users WHERE username = 'alice')"
         ).fetchone()[0]
         assert cnt == 0
+
+    # 假期类型设置：新建带默认额度的临时类型 -> 直接一键删除（连带清理未使用额度）
+    client.post(
+        "/settings/types",
+        data={
+            "name": "待删测试假",
+            "color": "#64748B",
+            "quota_mode": "fixed",
+            "cycle_type": "year",
+            "default_days": "3",
+            "create_current_quota": "1",
+        },
+    )
+    with database.db_session() as conn:
+        tmp_t = conn.execute(
+            "SELECT id FROM leave_types WHERE user_id = (SELECT id FROM users WHERE username = 'alice') AND name = '待删测试假'"
+        ).fetchone()
+        assert tmp_t is not None
+        tmp_tid = tmp_t["id"]
+    res_del_t = client.post(f"/settings/types/{tmp_tid}/delete", follow_redirects=True)
+    assert res_del_t.status_code == 200
+    assert "已删除假期类型「待删测试假」" in res_del_t.text
+    assert "待删测试假" not in client.get("/settings/types").text
 
 

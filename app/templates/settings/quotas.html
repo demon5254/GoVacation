@@ -63,53 +63,62 @@
   {% endif %}
 </div>
 
-<!-- 手动新增每期额度弹窗 -->
+<!-- 手动新增每期额度弹窗（自动带入所选假期类型的默认天数、次数、周期与延期规则） -->
 {% if fixed_types %}
 <div id="modal-create-quota" class="modal-backdrop">
   <div class="modal-box" style="max-width: 440px;">
-    <h3 class="modal-title">新增每期额度</h3>
-    <form method="post" action="/settings/quotas" class="stack">
+    <h3 class="modal-title" style="margin-bottom: 4px;">新增每期额度</h3>
+    <div style="font-size: 12px; color: var(--ink-muted); margin-bottom: 12px;">选择假期类型后会自动带入该类型的默认规则，也可按需微调</div>
+    <form id="create-quota-form" method="post" action="/settings/quotas" class="stack">
       <div class="form-grid">
         <div class="field">
-          <label>假期类型</label>
-          <select name="type_id" required>
+          <label for="cq-type-id">假期类型</label>
+          <select id="cq-type-id" name="type_id" required>
             {% for t in fixed_types %}
-            <option value="{{ t.id }}">{{ t.name }}</option>
+            <option value="{{ t.id }}"
+                    data-cycle-type="{{ t.cycle_type or 'year' }}"
+                    data-default-days="{{ t.default_days|fmt_days if t.default_days is not none else '' }}"
+                    data-default-max-splits="{{ t.default_max_splits if t.default_max_splits is not none else '' }}"
+                    data-default-extend-months="{{ t.default_extend_months if t.default_extend_months is not none else '' }}"
+                    data-default-extend-max-days="{{ t.default_extend_max_days|fmt_days if t.default_extend_max_days is not none else '' }}">
+              {{ t.name }}
+            </option>
             {% endfor %}
           </select>
         </div>
         <div class="field">
-          <label>周期标签</label>
-          <input name="period_label" type="text" value="{{ cur_year }}年度" required>
+          <label for="cq-period-label">周期标签</label>
+          <input id="cq-period-label" name="period_label" type="text" value="{{ cur_year }}年度" required>
         </div>
         <div class="field">
-          <label>总天数（留空不限）</label>
-          <input name="total_days" type="number" step="0.5" min="0.5" placeholder="如 10">
+          <label for="cq-total-days">总天数（留空不限）</label>
+          <input id="cq-total-days" name="total_days" type="number" step="0.5" min="0.5" placeholder="如 10">
         </div>
         <div class="field">
-          <label>可分次数（留空不限）</label>
-          <input name="max_splits" type="number" min="1" placeholder="如 2">
+          <label for="cq-max-splits">可分次数（留空不限）</label>
+          <input id="cq-max-splits" name="max_splits" type="number" min="1" placeholder="如 2">
         </div>
         <div class="field field-full">
-          <label>生效日期</label>
-          <input name="valid_from" type="date" value="{{ cur_year }}-01-01" required>
+          <label for="cq-valid-from">生效日期</label>
+          <input id="cq-valid-from" name="valid_from" type="date" value="{{ cur_year }}-01-01" required>
         </div>
         <div class="field field-full">
-          <label>原周期截止日</label>
-          <input name="valid_to" type="date" value="{{ cur_year }}-12-31">
+          <label for="cq-valid-to">原周期截止日</label>
+          <input id="cq-valid-to" name="valid_to" type="date" value="{{ cur_year }}-12-31">
         </div>
         <div class="field field-full">
-          <label>延期截止日（可选）</label>
-          <input name="extend_to" type="date">
+          <label for="cq-extend-to">延期截止日（可选）</label>
+          <input id="cq-extend-to" name="extend_to" type="date">
+          <span id="cq-extend-hint" class="field-hint"></span>
         </div>
         <div class="field">
-          <label>延期天数上限（留空不缩减）</label>
-          <input name="extend_max_days" type="number" step="0.5" min="0.5" placeholder="如 10">
+          <label for="cq-extend-max-days">延期天数上限（留空不缩减）</label>
+          <input id="cq-extend-max-days" name="extend_max_days" type="number" step="0.5" min="0.5" placeholder="如 10">
         </div>
       </div>
       <div class="field">
-        <label>备注（选填）</label>
-        <input name="note" type="text" placeholder="如：工龄满10年调增">
+        <label for="cq-note">备注（选填）</label>
+        <input id="cq-note" name="note" type="text" placeholder="如：工龄满10年调增">
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-sm" data-close-modal>取消</button>
@@ -119,4 +128,97 @@
   </div>
 </div>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const modal = document.getElementById("modal-create-quota");
+  const typeSel = document.getElementById("cq-type-id");
+  if (!modal || !typeSel) return;
+
+  const curYear = {{ cur_year }};
+  const curMonth = {{ cur_month }};
+  const labelInput = document.getElementById("cq-period-label");
+  const daysInput = document.getElementById("cq-total-days");
+  const splitsInput = document.getElementById("cq-max-splits");
+  const fromInput = document.getElementById("cq-valid-from");
+  const toInput = document.getElementById("cq-valid-to");
+  const extToInput = document.getElementById("cq-extend-to");
+  const extMaxInput = document.getElementById("cq-extend-max-days");
+  const extHintEl = document.getElementById("cq-extend-hint");
+
+  function pad(n) { return String(n).padStart(2, "0"); }
+
+  function cycleDefaults(cycleType) {
+    if (cycleType === "month") {
+      const lastD = new Date(curYear, curMonth, 0).getDate();
+      return {
+        label: `${curYear}年${pad(curMonth)}月`,
+        from: `${curYear}-${pad(curMonth)}-01`,
+        to: `${curYear}-${pad(curMonth)}-${pad(lastD)}`,
+      };
+    }
+    if (cycleType === "quarter") {
+      const q = Math.floor((curMonth - 1) / 3) + 1;
+      const sm = (q - 1) * 3 + 1;
+      const em = sm + 2;
+      const lastD = new Date(curYear, em, 0).getDate();
+      return {
+        label: `${curYear}年Q${q}`,
+        from: `${curYear}-${pad(sm)}-01`,
+        to: `${curYear}-${pad(em)}-${pad(lastD)}`,
+      };
+    }
+    return {
+      label: `${curYear}年度`,
+      from: `${curYear}-01-01`,
+      to: `${curYear}-12-31`,
+    };
+  }
+
+  function applySelectedTypeDefaults() {
+    const opt = typeSel.options[typeSel.selectedIndex];
+    if (!opt) return;
+
+    const cycleType = opt.getAttribute("data-cycle-type") || "year";
+    const defDays = opt.getAttribute("data-default-days") || "";
+    const defSplits = opt.getAttribute("data-default-max-splits") || "";
+    const defExtMonths = parseInt(opt.getAttribute("data-default-extend-months") || "", 10);
+    const defExtMax = opt.getAttribute("data-default-extend-max-days") || "";
+
+    const bounds = cycleDefaults(cycleType);
+    labelInput.value = bounds.label;
+    fromInput.value = bounds.from;
+    toInput.value = bounds.to;
+    daysInput.value = defDays;
+    splitsInput.value = defSplits;
+
+    if (!isNaN(defExtMonths) && defExtMonths > 0 && window.addMonthsISO) {
+      extToInput.value = window.addMonthsISO(bounds.to, defExtMonths);
+      extMaxInput.value = defExtMax;
+      if (extHintEl) extHintEl.textContent = `已按默认延期 ${defExtMonths} 个月自动推算（修改原周期截止日会同步重算）`;
+    } else {
+      extToInput.value = "";
+      extMaxInput.value = "";
+      if (extHintEl) extHintEl.textContent = "";
+    }
+  }
+
+  function syncExtendFromValidTo() {
+    const opt = typeSel.options[typeSel.selectedIndex];
+    if (!opt || !toInput.value) return;
+    const defExtMonths = parseInt(opt.getAttribute("data-default-extend-months") || "", 10);
+    if (!isNaN(defExtMonths) && defExtMonths > 0 && window.addMonthsISO) {
+      extToInput.value = window.addMonthsISO(toInput.value, defExtMonths);
+    }
+  }
+
+  typeSel.addEventListener("change", applySelectedTypeDefaults);
+  toInput.addEventListener("change", syncExtendFromValidTo);
+  modal.addEventListener("gv:modal-opened", applySelectedTypeDefaults);
+
+  applySelectedTypeDefaults();
+})();
+</script>
 {% endblock %}

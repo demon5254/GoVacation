@@ -29,6 +29,7 @@
         <form method="post" action="/settings/types/{{ t.id }}/toggle-archive" style="margin:0;">
           <button type="submit" class="btn btn-xs">{{ "重新启用" if t.is_archived else "停用" }}</button>
         </form>
+        <button type="button" class="btn btn-xs btn-danger" data-open-modal="modal-delete-type-{{ t.id }}">删除</button>
       </div>
     </div>
 
@@ -161,6 +162,27 @@
           <button type="button" class="btn btn-sm" data-close-modal>取消</button>
           <button type="submit" class="btn btn-primary btn-sm">保存修改</button>
         </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 删除假期类型二次确认弹窗 -->
+  <div id="modal-delete-type-{{ t.id }}" class="modal-backdrop">
+    <div class="modal-box">
+      <h3 class="modal-title">确认删除假期类型</h3>
+      <div class="modal-body">
+        确定要删除假期类型 <strong>{{ t.name }}</strong> 吗？<br>
+        {% if t.total_record_count > 0 %}
+        <span style="color: var(--danger);">该类型下已关联 {{ t.total_record_count }} 条休假记录，需先取消并彻底删除关联记录后才能删除；若需保留历史记录，建议点击「停用」。</span>
+        {% elif t.quota_count > 0 %}
+        该类型下暂无休假记录，删除时将一并清理 {{ t.quota_count }} 笔未使用的周期额度/补休批次，且不可恢复。
+        {% else %}
+        删除后不可恢复。
+        {% endif %}
+      </div>
+      <form method="post" action="/settings/types/{{ t.id }}/delete" class="modal-actions">
+        <button type="button" class="btn btn-sm" data-close-modal>取消</button>
+        <button type="submit" class="btn btn-danger btn-sm">确认删除</button>
       </form>
     </div>
   </div>

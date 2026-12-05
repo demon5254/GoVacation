@@ -73,7 +73,8 @@ def settings_types_page(request: Request, conn: sqlite3.Connection = Depends(get
         """
         SELECT t.*,
                (SELECT COUNT(*) FROM leave_quotas q WHERE q.type_id = t.id) AS quota_count,
-               (SELECT COUNT(*) FROM leave_records r WHERE r.type_id = t.id AND r.status = 'active') AS record_count
+               (SELECT COUNT(*) FROM leave_records r WHERE r.type_id = t.id AND r.status = 'active') AS record_count,
+               (SELECT COUNT(*) FROM leave_records r WHERE r.type_id = t.id) AS total_record_count
         FROM leave_types t
         WHERE t.user_id = ? AND t.is_other_bucket = 0
         ORDER BY t.is_archived ASC, t.sort_order ASC, t.id ASC
@@ -325,6 +326,37 @@ def settings_toggle_archive_type(
     return RedirectResponse(f"/settings/types?msg={quote(f'「{type_name}」{action}')}", status_code=303)
 
 
+@router.post("/types/{type_id}/delete")
+def settings_delete_type(
+    request: Request,
+    type_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    user = require_user(request, conn)
+    lt = conn.execute(
+        "SELECT id, name FROM leave_types WHERE id = ? AND user_id = ? AND is_other_bucket = 0",
+        (type_id, user["id"]),
+    ).fetchone()
+    if lt is None:
+        return RedirectResponse(f"/settings/types?err={quote('假期类型不存在')}", status_code=303)
+
+    rec_cnt = conn.execute(
+        "SELECT COUNT(*) FROM leave_records WHERE type_id = ? AND user_id = ?",
+        (type_id, user["id"]),
+    ).fetchone()[0]
+    type_name = lt["name"]
+    if rec_cnt > 0:
+        return RedirectResponse(
+            f"/settings/types?err={quote(f'「{type_name}」已关联 {rec_cnt} 条休假记录，请先取消并彻底删除关联记录后再删除，或点“停用”保留历史')}",
+            status_code=303,
+        )
+
+    # 无休假记录时，自动连带清理该类型下未使用的周期额度/补休批次，再删除假期类型
+    conn.execute("DELETE FROM leave_quotas WHERE type_id = ? AND user_id = ?", (type_id, user["id"]))
+    conn.execute("DELETE FROM leave_types WHERE id = ? AND user_id = ?", (type_id, user["id"]))
+    return RedirectResponse(f"/settings/types?msg={quote(f'已删除假期类型「{type_name}」')}", status_code=303)
+
+
 # -------------------- 2. 周期额度管理 --------------------
 
 @router.get("/quotas", response_class=HTMLResponse)
@@ -349,7 +381,8 @@ def settings_quotas_page(request: Request, conn: sqlite3.Connection = Depends(ge
         (user["id"],),
     ).fetchall()
 
-    cur_year = date.today().year
+    today = date.today()
+    cur_year = today.year
     return templates.TemplateResponse(
         request,
         "settings/quotas.html",
@@ -360,6 +393,7 @@ def settings_quotas_page(request: Request, conn: sqlite3.Connection = Depends(ge
             "fixed_types": [dict(t) for t in fixed_types],
             "quotas": [dict(q) for q in quotas],
             "cur_year": cur_year,
+            "cur_month": today.month,
             "next_year": cur_year + 1,
             "msg": request.query_params.get("msg", ""),
             "err": request.query_params.get("err", ""),
