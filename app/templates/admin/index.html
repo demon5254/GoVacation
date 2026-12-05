@@ -17,9 +17,12 @@
         <span class="tag">Admin</span>
         <h1 class="topbar-title">GoVacation 后台管理</h1>
       </div>
-      <form method="post" action="/logout" style="margin: 0;">
-        <button type="submit" class="btn btn-sm">退出登录</button>
-      </form>
+      <div class="topbar-right">
+        <button id="btn-open-admin-pwd" type="button" class="btn btn-sm">修改密码</button>
+        <form method="post" action="/logout" style="margin: 0;">
+          <button type="submit" class="btn btn-sm">退出登录</button>
+        </form>
+      </div>
     </div>
   </header>
 
@@ -208,6 +211,35 @@
     </div>
   </main>
 
+  <!-- 修改管理员密码弹窗 -->
+  <div id="modal-admin-change-pwd" class="modal-backdrop">
+    <div class="modal-box">
+      <h3 class="modal-title">修改管理员密码</h3>
+      <div class="modal-body" style="margin-bottom: 12px;">
+        修改当前系统管理员（<strong>{{ admin.username }}</strong>）的登录密码，其他设备上的管理员会话将自动失效。
+      </div>
+      <form id="admin-pwd-form" method="post" action="/admin/password" class="stack">
+        <div class="field">
+          <label for="admin-old-pwd">当前密码</label>
+          <input id="admin-old-pwd" name="old_password" type="password" required autocomplete="current-password">
+        </div>
+        <div class="field">
+          <label for="admin-new-pwd">新密码（至少 6 位）</label>
+          <input id="admin-new-pwd" name="new_password" type="password" minlength="6" required autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label for="admin-confirm-pwd">确认新密码</label>
+          <input id="admin-confirm-pwd" name="confirm_password" type="password" minlength="6" required autocomplete="new-password">
+        </div>
+        <div id="admin-pwd-inline-err" class="banner banner-danger" style="display: none;"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-sm" id="btn-close-admin-pwd">取消</button>
+          <button type="submit" class="btn btn-primary btn-sm">确认修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script>
     (function () {
       const btn = document.getElementById("btn-refresh-metrics");
@@ -232,6 +264,44 @@
       }
       if (btn) btn.addEventListener("click", refreshMetrics);
       setInterval(refreshMetrics, 8000);
+
+      // 修改管理员密码弹窗
+      const pwdModal = document.getElementById("modal-admin-change-pwd");
+      const openPwdBtn = document.getElementById("btn-open-admin-pwd");
+      const closePwdBtn = document.getElementById("btn-close-admin-pwd");
+      const pwdForm = document.getElementById("admin-pwd-form");
+      const newPwd = document.getElementById("admin-new-pwd");
+      const confirmPwd = document.getElementById("admin-confirm-pwd");
+      const errBox = document.getElementById("admin-pwd-inline-err");
+
+      function closePwdModal() {
+        if (pwdModal) pwdModal.classList.remove("open");
+      }
+      if (openPwdBtn && pwdModal) {
+        openPwdBtn.addEventListener("click", function () {
+          if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
+          if (pwdForm) pwdForm.reset();
+          pwdModal.classList.add("open");
+        });
+      }
+      if (closePwdBtn) closePwdBtn.addEventListener("click", closePwdModal);
+      if (pwdModal) {
+        pwdModal.addEventListener("click", function (e) {
+          if (e.target === pwdModal) closePwdModal();
+        });
+      }
+      if (pwdForm) {
+        pwdForm.addEventListener("submit", function (e) {
+          if (newPwd.value !== confirmPwd.value) {
+            e.preventDefault();
+            if (errBox) {
+              errBox.style.display = "flex";
+              errBox.textContent = "两次输入的新密码不一致，请重新确认。";
+            }
+            confirmPwd.focus();
+          }
+        });
+      }
     })();
   </script>
 </body>

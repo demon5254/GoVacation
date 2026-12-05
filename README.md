@@ -45,3 +45,12 @@ sudo bash scripts/deploy_ubuntu.sh 18080
 ```
 
 在云厂商安全组放行对应端口（例如 `18080`），手机浏览器访问 `http://<公网IP>:18080` 即可使用。
+
+### 忘记管理员密码应急重置
+
+SSH 登录服务器后在项目目录执行以下命令，即可将 `admin` 重置回默认初始密码（无需重启服务，登录后可在后台右上角「修改密码」重新设置）：
+
+```bash
+cd /opt/GoVacation
+.venv/bin/python scripts/reset_admin_password.py
+```

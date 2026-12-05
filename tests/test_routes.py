@@ -635,5 +635,33 @@ def test_user_and_admin_sqlite_export_and_import_isolation(client: TestClient, t
     assert res_del_t.status_code == 200
     assert "已删除假期类型「待删测试假」" in res_del_t.text
     assert "待删测试假" not in client.get("/settings/types").text
+    client.post("/logout")
+
+    # 管理员自助修改密码校验
+    client.post("/login", data={"username": "admin", "password": "demon5254"})
+    bad_pwd = client.post(
+        "/admin/password",
+        data={"old_password": "wrong", "new_password": "AdminNew999", "confirm_password": "AdminNew999"},
+        follow_redirects=True,
+    )
+    assert "当前管理员密码不正确" in bad_pwd.text
+
+    ok_pwd = client.post(
+        "/admin/password",
+        data={"old_password": "demon5254", "new_password": "AdminNew999", "confirm_password": "AdminNew999"},
+        follow_redirects=True,
+    )
+    assert ok_pwd.status_code == 200
+    assert "管理员密码已更新" in ok_pwd.text
+    client.post("/logout")
+
+    # 旧密码应失效，新密码可正常登录后台
+    old_login = client.post("/login", data={"username": "admin", "password": "demon5254"})
+    assert old_login.status_code == 401
+    new_login = client.post(
+        "/login", data={"username": "admin", "password": "AdminNew999"}, follow_redirects=False
+    )
+    assert new_login.status_code == 303
+    assert new_login.headers["location"] == "/admin"
 
 

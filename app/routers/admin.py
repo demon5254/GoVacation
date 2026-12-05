@@ -11,10 +11,10 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
-from app.config import ADMIN_USERNAME, DEFAULT_USER_INITIAL_PASSWORD
+from app.config import ADMIN_USERNAME, DEFAULT_USER_INITIAL_PASSWORD, SESSION_COOKIE_NAME
 from app.database import backup_sqlite
 from app.deps import get_db, require_admin, templates
-from app.security import hash_password
+from app.security import hash_password, hash_token, verify_password
 from app.services.backup_service import MAX_IMPORT_BYTES, BackupImportError, restore_full_sqlite
 from app.services.sysinfo import collect_server_metrics
 
@@ -200,6 +200,33 @@ def admin_delete_user(
 
     uname_val = target["username"]
     return RedirectResponse(f"/admin?page={page}&msg={quote(f'已删除账号 {uname_val} 及其全部数据')}", status_code=303)
+
+
+@router.post("/password")
+def admin_change_own_password(
+    request: Request,
+    old_password: str = Form(...),
+    new_password: str = Form(...),
+    confirm_password: str = Form(...),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    admin = require_admin(request, conn)
+    if not verify_password(old_password, admin["password_hash"]):
+        return RedirectResponse(f"/admin?err={quote('当前管理员密码不正确')}", status_code=303)
+    if len(new_password) < 6:
+        return RedirectResponse(f"/admin?err={quote('新密码长度不能少于 6 位')}", status_code=303)
+    if new_password != confirm_password:
+        return RedirectResponse(f"/admin?err={quote('两次输入的新密码不一致')}", status_code=303)
+
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new_password), admin["id"]))
+    # 清理该管理员的其他登录会话，保留当前会话避免被踢出
+    raw_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if raw_token:
+        conn.execute(
+            "DELETE FROM user_sessions WHERE user_id = ? AND token_hash != ?",
+            (admin["id"], hash_token(raw_token)),
+        )
+    return RedirectResponse(f"/admin?msg={quote('管理员密码已更新，下次请使用新密码登录')}", status_code=303)
 
 
 @router.get("/export/db")
